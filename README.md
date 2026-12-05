@@ -1,39 +1,37 @@
 # TV Signal Overlay
 
-หน้าต่าง overlay บน Windows ที่ลอยอยู่เหนือทุกโปรแกรม แสดงราคาล่าสุดจาก TradingView แบบเรียลไทม์ พร้อมสัญญาณ **EMA12 / EMA26 Cross** (BUY / SELL)
-
-*A small always-on-top Windows overlay that streams live prices from TradingView and shows an EMA12/26 crossover signal.*
+A small always-on-top overlay for Windows that streams live prices from TradingView and shows an **EMA12 / EMA26 crossover** signal (BUY / SELL).
 
 ```
 EMA12/26 · 1D                                   ●
 BTCUSDT   44,801.98   -1.53%   ▼ SELL
 XAUUSD     3,794.59   +1.64%   ▼ SELL
 USOIL         83.08   -1.51%   ▼ SELL
-USDTHB       33.905   +0.28%   ▲ BUY   ← hover: ตั้งแต่ 16/09/26 @ 33.363
+USDTHB       33.905   +0.28%   ▲ BUY   ← hover: since 16/09/26 @ 33.363
 ```
 
-## ความสามารถ
+## Features
 
-- ราคาล่าสุดและ % เปลี่ยนแปลงของวัน อัปเดตแบบเรียลไทม์ ตัวเลขกะพริบเขียวเมื่อราคาขึ้นและแดงเมื่อราคาลง
-- สัญญาณ EMA Cross: **▲ BUY** เมื่อ EMA12 อยู่เหนือ EMA26 และ **▼ SELL** เมื่ออยู่ใต้ คำนวณจากราคาปิด (close) บน timeframe 1D เป็นค่าเริ่มต้น
-- เอาเมาส์ไปวางบน BUY/SELL เพื่อดูว่าสัญญาณเริ่มวันไหน และราคาปิดของวันนั้นเท่าไร
-- สัญญาณใหม่ (3 แท่งแรกหลังเกิด cross) แสดงเป็นพื้นสีทึบ และมีเสียงเตือนเมื่อเกิด cross ระหว่างที่โปรแกรมเปิดอยู่
-- หน้าตั้งค่าสำหรับค้นหาและเลือก symbol จาก TradingView ได้ทุกตลาด (หุ้นไทย หุ้นสหรัฐฯ คริปโต Forex สินค้าโภคภัณฑ์ ฯลฯ) เปลี่ยน timeframe และค่า EMA ได้ และเลือกแสดง/ซ่อนคอลัมน์ได้
-- symbol เริ่มต้น: Bitcoin (`BINANCE:BTCUSDT`), ทองคำ (`OANDA:XAUUSD`), น้ำมัน WTI (`TVC:USOIL`), `FX_IDC:USDTHB`
+- Real-time last price and daily % change. The price flashes green on an uptick and red on a downtick.
+- EMA crossover signal: **▲ BUY** while EMA12 is above EMA26, **▼ SELL** while it is below. Calculated from close prices on the daily (1D) timeframe by default.
+- Hover over BUY/SELL to see the date the signal started and that bar's close.
+- A fresh signal (the first 3 bars after a cross) gets a solid background, and a sound plays when a cross happens while the app is running.
+- Settings window: search and pick symbols from any TradingView market (stocks, crypto, forex, commodities, indices…), change the timeframe and EMA periods, and show/hide columns.
+- Default symbols: Bitcoin (`BINANCE:BTCUSDT`), Gold (`OANDA:XAUUSD`), WTI crude oil (`TVC:USOIL`), `FX_IDC:USDTHB`.
 
-## ติดตั้ง
+## Installation
 
-### แบบที่ 1: ไฟล์ .exe (ไม่ต้องลง Python)
+### Option 1: Windows .exe (no Python needed)
 
-1. ดาวน์โหลด `TVSignalOverlay.exe` จากหน้า [Releases](../../releases/latest)
-2. วางไฟล์ไว้ในโฟลเดอร์ไหนก็ได้ แล้วดับเบิลคลิกเพื่อเปิด
-3. ครั้งแรกที่เปิด โปรแกรมจะสร้าง `config.json` ไว้ในโฟลเดอร์เดียวกับ .exe ให้เอง
+1. Download `TVSignalOverlay.exe` from [Releases](../../releases/latest).
+2. Put it in any folder and double-click it.
+3. On first run it creates `config.json` in the same folder as the .exe.
 
-> Windows SmartScreen อาจขึ้นคำเตือน เพราะไฟล์ไม่ได้ลงลายเซ็นดิจิทัล ให้กด **More info → Run anyway**
+> Windows SmartScreen may show a warning because the file is not code-signed. Click **More info → Run anyway**.
 
-### แบบที่ 2: รันจากซอร์สโค้ด
+### Option 2: Run from source
 
-ต้องมี Python 3.10 ขึ้นไป
+Requires Python 3.10+.
 
 ```powershell
 git clone https://github.com/isamuch/tv-signal-overlay.git
@@ -42,23 +40,23 @@ pip install -r requirements.txt
 python overlay.py
 ```
 
-หรือดับเบิลคลิก `run.bat` เพื่อเปิดแบบไม่มีหน้าต่าง console
+Or double-click `run.bat` to start it without a console window.
 
-## วิธีใช้
+## Usage
 
-| การกระทำ | ผลลัพธ์ |
+| Action | Result |
 |---|---|
-| ลากด้วยเมาส์ซ้าย | ย้ายตำแหน่งหน้าต่าง (ตอนปิดโปรแกรมจะจำตำแหน่งไว้) |
-| ดับเบิลคลิก | เปิดหน้าตั้งค่า |
-| หมุนล้อเมาส์ | ปรับความโปร่งใส |
-| คลิกขวา | เมนู: ตั้งค่า / Reload config / เปิด config.json / ปิดโปรแกรม |
-| วางเมาส์บน BUY/SELL | ดูวันที่เริ่มสัญญาณ @ ราคาปิด |
+| Left-drag | Move the window (position is remembered on exit) |
+| Double-click | Open settings |
+| Mouse wheel | Change opacity |
+| Right-click | Menu: Settings / Reload config / Open config.json / Exit |
+| Hover BUY/SELL | Show signal start date @ close price |
 
-จุดสถานะมุมขวาบน: 🟢 เชื่อมต่ออยู่ · 🟡 กำลังเชื่อมต่อ · 🔴 หลุด (จะเชื่อมต่อใหม่เอง)
+Status dot (top right): 🟢 connected · 🟡 connecting · 🔴 disconnected (reconnects automatically)
 
-## การตั้งค่า (`config.json`)
+## Configuration (`config.json`)
 
-แก้ได้ทั้งในหน้าตั้งค่าของโปรแกรม หรือแก้ไฟล์ตรง ๆ แล้วคลิกขวาเลือก **Reload config.json**
+Edit it from the settings window, or edit the file directly and choose **Reload config.json** from the right-click menu.
 
 ```json
 {
@@ -75,36 +73,36 @@ python overlay.py
 }
 ```
 
-| Key | ความหมาย |
+| Key | Description |
 |---|---|
-| `symbols` | รายการ symbol ใช้รูปแบบ `EXCHANGE:SYMBOL` เหมือนใน TradingView เช่น `SET:PTT`, `NASDAQ:AAPL` |
-| `timeframe` | `1`, `5`, `15`, `30`, `60`, `240` (นาที), `D`, `W` |
-| `ema_fast` / `ema_slow` | ค่า EMA ที่ใช้หา cross |
-| `signal_on_close` | `true` = ใช้เฉพาะแท่งที่ปิดแล้ว สัญญาณจะไม่สลับไปมาระหว่างวัน แต่ช้ากว่า 1 แท่ง |
-| `fresh_bars` | จำนวนแท่งหลัง cross ที่ยังแสดงเป็นพื้นสีทึบ |
-| `alert_sound` | เสียงเตือนเมื่อเกิด cross |
-| `columns` | แสดง/ซ่อนคอลัมน์ราคา, % เปลี่ยนแปลง และ signal |
+| `symbols` | Symbols in TradingView's `EXCHANGE:SYMBOL` format, e.g. `SET:PTT`, `NASDAQ:AAPL` |
+| `timeframe` | `1`, `5`, `15`, `30`, `60`, `240` (minutes), `D`, `W` |
+| `ema_fast` / `ema_slow` | EMA periods used for the crossover |
+| `signal_on_close` | `true` = use closed bars only. The signal won't flip during the day, but lags by one bar |
+| `fresh_bars` | How many bars after a cross the signal keeps its solid background |
+| `alert_sound` | Play a sound when a cross happens |
+| `columns` | Show/hide the price, % change and signal columns |
 
-## Build .exe เอง
+## Build the .exe yourself
 
 ```powershell
 pip install pyinstaller
 pyinstaller --onefile --windowed --name TVSignalOverlay overlay.py
 ```
 
-ไฟล์ที่ได้จะอยู่ที่ `dist\TVSignalOverlay.exe`
+The output is `dist\TVSignalOverlay.exe`.
 
-## โครงสร้างโปรเจกต์
+## Project structure
 
-| ไฟล์ | หน้าที่ |
+| File | Purpose |
 |---|---|
-| `overlay.py` | หน้าต่าง overlay (จุดเริ่มโปรแกรม) |
-| `settings.py` | หน้าตั้งค่าและการค้นหา symbol |
-| `tv_client.py` | ตัวเชื่อม websocket ของ TradingView (ราคาและแท่งเทียน) |
-| `signals.py` | คำนวณ EMA และหาจุด cross (สูตรเดียวกับ `ta.ema` ของ TradingView) |
+| `overlay.py` | Overlay window (entry point) |
+| `settings.py` | Settings window and symbol search |
+| `tv_client.py` | TradingView websocket client (quotes and candles) |
+| `signals.py` | EMA and crossover detection (same formula as TradingView's `ta.ema`) |
 
-## ข้อควรรู้
+## Notes
 
-- TradingView **ไม่มี API สาธารณะ** โปรแกรมนี้ใช้ websocket ตัวเดียวกับที่หน้าเว็บใช้ แบบไม่ login ถ้า TradingView เปลี่ยนรูปแบบข้อมูล โปรแกรมอาจใช้ไม่ได้ การใช้งานแบบนี้อาจขัดกับข้อตกลงการใช้งาน (Terms of Service) ของ TradingView ผู้ใช้ต้องรับผิดชอบเอง
-- คริปโตและ Forex ได้ราคาเรียลไทม์ แต่หุ้นบางตลาด (เช่น SET) จะได้ราคาที่ delay ประมาณ 15 นาที
-- สัญญาณในโปรแกรมเป็นเพียงตัวชี้วัดทางเทคนิค **ไม่ใช่คำแนะนำการลงทุน**
+- TradingView has **no public API**. This app uses the same websocket the TradingView website uses, without logging in. It may stop working if TradingView changes its protocol, and this kind of use may go against TradingView's Terms of Service. Use at your own risk.
+- Crypto and forex prices are real-time. Some stock exchanges (e.g. SET) are delayed by about 15 minutes.
+- Signals are a technical indicator only and **not investment advice**.
