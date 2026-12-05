@@ -51,7 +51,7 @@ def search_symbols(text, search_type="", exchange=""):
 class SettingsWindow(tk.Toplevel):
     def __init__(self, master, cfg, on_save):
         super().__init__(master)
-        self.title("ตั้งค่า Price Overlay")
+        self.title("ตั้งค่า TV Signal Overlay")
         self.attributes("-topmost", True)
         self.geometry("860x640")
         self.minsize(700, 420)

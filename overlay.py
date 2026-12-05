@@ -1,4 +1,4 @@
-"""Always-on-top price overlay for Windows, fed by TradingView quotes.
+"""TV Signal Overlay: always-on-top price + EMA signal overlay for Windows, fed by TradingView.
 
 Controls:
   - Left-drag anywhere to move the window (position is saved on exit)
@@ -145,7 +145,7 @@ class Overlay:
         self.last = {}
 
         self.root = tk.Tk()
-        self.root.title("Price Overlay")
+        self.root.title("TV Signal Overlay")
         self.root.overrideredirect(True)          # no title bar
         self.root.attributes("-topmost", True)    # stay above other windows
         self.root.attributes("-alpha", self.cfg.get("opacity", 0.85))
