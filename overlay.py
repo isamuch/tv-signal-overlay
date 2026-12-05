@@ -21,6 +21,7 @@ from datetime import datetime
 
 from i18n import STRINGS, set_language, t
 from settings import SettingsWindow
+import startup
 from signals import ema_cross_signal
 from tv_client import TradingViewQuotes
 
@@ -216,6 +217,7 @@ class Overlay:
     def __init__(self):
         self.cfg = load_config()
         set_language(self.cfg["language"])
+        startup.sync()  # keep "Start with Windows" pointing at this copy if the .exe moved
         if not os.path.exists(CONFIG_PATH):  # first run: write defaults so the user can edit them
             try:
                 save_config(self.cfg)

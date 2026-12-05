@@ -8,6 +8,7 @@ import urllib.parse
 import urllib.request
 from tkinter import messagebox, ttk
 
+import startup
 from i18n import LANGUAGES, t
 
 SEARCH_URL = "https://symbol-search.tradingview.com/symbol_search/v3/"
@@ -57,7 +58,7 @@ class SettingsWindow(tk.Toplevel):
         super().__init__(master)
         self.title(t("settings.title"))
         self.attributes("-topmost", True)
-        self.geometry("860x640")
+        self.geometry("920x640")
         self.minsize(700, 420)
         self.cfg = dict(cfg)
         self.on_save = on_save
@@ -202,7 +203,9 @@ class SettingsWindow(tk.Toplevel):
         ttk.Label(bottom, text=t("settings.language")).pack(side="left")
         self.lang_var = tk.StringVar(value=LANGUAGES.get(self.cfg.get("language", "en"), "English"))
         ttk.Combobox(bottom, textvariable=self.lang_var, values=list(LANGUAGES.values()),
-                     state="readonly", width=8).pack(side="left", padx=4)
+                     state="readonly", width=8).pack(side="left", padx=(4, 16))
+        self.startup_var = tk.BooleanVar(value=startup.is_enabled())
+        ttk.Checkbutton(bottom, text=t("settings.startup"), variable=self.startup_var).pack(side="left")
 
         ttk.Button(bottom, text=t("settings.cancel"), command=self.destroy).pack(side="right")
         ttk.Button(bottom, text=t("settings.save"), command=self._save).pack(side="right", padx=6)
@@ -340,5 +343,12 @@ class SettingsWindow(tk.Toplevel):
             "opacity": round(float(self.alpha_var.get()), 2),
             "language": next((k for k, v in LANGUAGES.items() if v == self.lang_var.get()), "en"),
         })
+        want = bool(self.startup_var.get())
+        if want != startup.is_enabled():
+            try:
+                startup.set_enabled(want)
+            except OSError as e:  # e.g. blocked by policy; keep the other settings anyway
+                messagebox.showwarning(t("settings.warn_title"),
+                                       t("settings.startup_failed", err=e), parent=self)
         self.on_save(self.cfg)
         self.destroy()

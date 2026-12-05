@@ -7,6 +7,7 @@ from unittest import mock
 
 import i18n
 import overlay
+from tests.regtest import isolate_startup
 
 
 class HelperTests(unittest.TestCase):
@@ -134,6 +135,7 @@ class OverlayGuiTests(unittest.TestCase):
     """Builds the real Tk window with a fake data client."""
 
     def setUp(self):
+        isolate_startup(self)
         self.dir = tempfile.mkdtemp()
         self.path = os.path.join(self.dir, "config.json")
         self.addCleanup(shutil.rmtree, self.dir)

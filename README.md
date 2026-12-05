@@ -12,6 +12,7 @@ A small always-on-top overlay for Windows that streams live prices from TradingV
 - EMA crossover signal: **▲ BUY** while EMA12 is above EMA26, **▼ SELL** while it is below. Calculated from close prices on the daily (1D) timeframe by default.
 - Hover over BUY/SELL to see the date the signal started and that bar's close.
 - A fresh signal (the first 3 bars after a cross) gets a solid background, and a sound plays when a cross happens while the app is running.
+- **Start with Windows** (optional): open the overlay automatically when you sign in.
 - Settings window: search and pick symbols from any TradingView market (stocks, crypto, forex, commodities, indices…), change the timeframe and EMA periods, and show/hide columns.
 - Default symbols: Bitcoin (`BINANCE:BTCUSDT`), Gold (`OANDA:XAUUSD`), WTI crude oil (`TVC:USOIL`), `FX_IDC:USDTHB`.
 
@@ -55,6 +56,10 @@ Status dot (top right): 🟢 connected · 🟡 connecting · 🔴 disconnected (
 Double-click the overlay to open the settings window. The UI is available in English (default) and Thai — switch it with **Language** at the bottom of the settings window.
 
 ![Settings window: symbol search, selected symbols, EMA signal options and column toggles](docs/settings.png)
+
+### Start with Windows
+
+Tick **Start with Windows** at the bottom of the settings window and click **Save**. The overlay is added to your user's startup apps (no admin rights needed), so it also appears in **Task Manager → Startup apps**, where you can turn it off as well. If you move the .exe, open it once from the new location and the startup entry follows it.
 
 ## Configuration (`config.json`)
 
@@ -124,6 +129,7 @@ The workflow runs the full test suite, builds `TVSignalOverlay.exe` with PyInsta
 | `tv_client.py` | TradingView websocket client (quotes and candles) |
 | `signals.py` | EMA and crossover detection (same formula as TradingView's `ta.ema`) |
 | `i18n.py` | UI text in English and Thai |
+| `startup.py` | "Start with Windows" (per-user Run registry key) |
 
 ## Notes
 

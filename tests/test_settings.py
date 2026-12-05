@@ -7,6 +7,7 @@ from unittest import mock
 
 import i18n
 import settings
+from tests.regtest import isolate_startup
 
 
 def fake_urlopen(payload):
@@ -71,6 +72,7 @@ class SymbolValidationTests(unittest.TestCase):
 
 class WindowTests(unittest.TestCase):
     def setUp(self):
+        isolate_startup(self)
         self.root = tk.Tk()
         self.root.withdraw()
         self.saved = []
