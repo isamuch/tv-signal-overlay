@@ -1,0 +1,384 @@
+"""Always-on-top price overlay for Windows, fed by TradingView quotes.
+
+Controls:
+  - Left-drag anywhere to move the window (position is saved on exit)
+  - Double-click: open settings (choose symbols, font size, opacity)
+  - Mouse wheel: change opacity
+  - Right-click: menu (reload / open config.json, exit)
+
+Signal column: EMA fast/slow crossover (default EMA12/26) on the timeframe set
+in config.json / settings. "▲ BUY" while EMA12 > EMA26, "▼ SELL" while below;
+highlighted for the first few bars after a fresh cross.
+"""
+import json
+import os
+import queue
+import tkinter as tk
+import winsound
+from datetime import datetime
+
+from settings import SettingsWindow
+from signals import ema_cross_signal
+from tv_client import TradingViewQuotes
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(HERE, "config.json")
+
+BG = "#111418"
+FG = "#d8dee9"
+DIM = "#7b8494"
+UP = "#26a69a"
+DOWN = "#ef5350"
+FLASH_UP = "#1b3d39"
+FLASH_DOWN = "#4a2224"
+
+DEFAULTS = {
+    "symbols": [
+        "BINANCE:BTCUSDT",   # Bitcoin
+        "OANDA:XAUUSD",      # Gold
+        "TVC:USOIL",         # Crude oil (WTI)
+        "FX_IDC:USDTHB",     # USD/THB
+    ],
+    "opacity": 0.85,
+    "font_size": 11,
+    "position": [40, 40],
+    "timeframe": "D",         # TradingView resolution: 1, 5, 15, 30, 60, 240, D, W
+    "ema_fast": 12,           # EMAs are calculated from candle close prices
+    "ema_slow": 26,
+    "signal_on_close": False, # True = skip the still-forming candle (today's daily bar)
+    "fresh_bars": 3,          # highlight the signal for this many bars after a cross
+    "alert_sound": True,      # beep when a new cross happens while running
+    "columns": {              # show / hide overlay columns (symbol name is always shown)
+        "price": True,
+        "change": True,
+        "signal": True,       # hover it to see when the signal started
+    },
+}
+COLUMN_KEYS = ("price", "change", "signal")
+TF_LABEL = {"D": "1D", "W": "1W", "M": "1M"}
+
+
+def tf_label(tf):
+    if tf in TF_LABEL:
+        return TF_LABEL[tf]
+    m = int(tf)
+    return f"{m // 60}h" if m >= 60 and m % 60 == 0 else f"{m}m"
+
+
+def load_config():
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            cfg = {**DEFAULTS, **json.load(f)}
+        cfg["columns"] = {**DEFAULTS["columns"], **cfg.get("columns", {})}
+        return cfg
+    except (OSError, ValueError):  # missing or broken config -> program defaults
+        return json.loads(json.dumps(DEFAULTS))  # deep copy
+
+
+def save_config(cfg):
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+
+
+def fmt_bar_time(ts, timeframe):
+    """Bar open time -> local date (daily+) or date and time (intraday)."""
+    dt = datetime.fromtimestamp(ts)
+    return dt.strftime("%d/%m/%y") if timeframe in ("D", "W", "M") else dt.strftime("%d/%m %H:%M")
+
+
+def fmt_price(v):
+    if v is None:
+        return "—"
+    if abs(v) >= 1000:
+        return f"{v:,.2f}"
+    if abs(v) >= 1:
+        s = f"{v:,.4f}".rstrip("0")
+        return s + "0" * (2 - len(s.split(".")[1]))  # at least 2 decimals
+    return f"{v:.6f}".rstrip("0")
+
+
+class Tooltip:
+    """Small popup shown while the mouse is over `widget`; text can change while visible."""
+
+    def __init__(self, widget, font):
+        self.widget, self.font, self.text, self.win = widget, font, "", None
+        widget.bind("<Enter>", self.show, add="+")
+        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<ButtonPress-1>", self.hide, add="+")  # hide while dragging
+
+    def set(self, text):
+        self.text = text
+        if self.win:
+            self.label.config(text=text)
+
+    def show(self, _e=None):
+        if self.win or not self.text:
+            return
+        self.win = tk.Toplevel(self.widget)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.label = tk.Label(self.win, text=self.text, fg=FG, bg="#2a2f37", font=self.font,
+                              padx=6, pady=2, bd=1, relief="solid", highlightthickness=0)
+        self.label.pack()
+        self.win.update_idletasks()
+        w = self.widget
+        x = w.winfo_rootx() + w.winfo_width() // 2 - self.win.winfo_reqwidth() // 2
+        y = w.winfo_rooty() + w.winfo_height() + 2
+        if y + self.win.winfo_reqheight() > w.winfo_screenheight():  # no room below -> above
+            y = w.winfo_rooty() - self.win.winfo_reqheight() - 2
+        self.win.geometry(f"+{max(x, 0)}+{y}")
+
+    def hide(self, _e=None):
+        if self.win:
+            self.win.destroy()
+            self.win = None
+
+    def destroy(self):
+        self.hide()
+
+
+class Overlay:
+    def __init__(self):
+        self.cfg = load_config()
+        self.q = queue.Queue()
+        self.rows = {}
+        self.last = {}
+
+        self.root = tk.Tk()
+        self.root.title("Price Overlay")
+        self.root.overrideredirect(True)          # no title bar
+        self.root.attributes("-topmost", True)    # stay above other windows
+        self.root.attributes("-alpha", self.cfg.get("opacity", 0.85))
+        self.root.configure(bg=BG)
+        x, y = self.cfg.get("position", [40, 40])
+        self.root.geometry(f"+{x}+{y}")
+
+        self._set_fonts()
+        self.settings_win = None
+
+        self.frame = tk.Frame(self.root, bg=BG, padx=10, pady=6)
+        self.frame.pack()
+        self.header = tk.Label(self.frame, text="", fg=DIM, bg=BG, font=self.font_small, anchor="w")
+        self.header.grid(row=0, column=0, columnspan=3, sticky="w")
+        self.status = tk.Label(self.frame, text="●", fg=DIM, bg=BG, font=self.font_small)
+        self.status.grid(row=0, column=3, sticky="e")
+        self._bind_controls(self.header)
+        self._update_header()
+
+        self._build_rows()
+        self._bind_controls(self.root)
+
+        self.client = None
+        self._start_client()
+        self.root.protocol("WM_DELETE_WINDOW", self.quit)
+        self.root.after(50, self._drain)
+
+    # ---- UI -------------------------------------------------------------
+    def _set_fonts(self):
+        fs = self.cfg.get("font_size", 11)
+        self.font = ("Segoe UI", fs)
+        self.font_bold = ("Segoe UI Semibold", fs)
+        self.font_small = ("Segoe UI", max(fs - 3, 7))
+
+    def _update_header(self):
+        c = self.cfg
+        text = f"EMA{c['ema_fast']}/{c['ema_slow']} · {tf_label(c['timeframe'])}" if self._signals_shown() else ""
+        self.header.config(text=text, font=self.font_small)
+
+    def _build_rows(self):
+        for w in self.rows.values():
+            for lbl in w.values():
+                lbl.destroy()
+        self.rows.clear()
+        self.last.clear()
+        self.sig_state = {}
+        for i, sym in enumerate(self.cfg["symbols"], start=1):
+            name = tk.Label(self.frame, text=sym.split(":")[-1], fg=DIM, bg=BG,
+                            font=self.font, anchor="w")
+            price = tk.Label(self.frame, text="—", fg=FG, bg=BG, font=self.font_bold,
+                             anchor="e", width=11)
+            chg = tk.Label(self.frame, text="", fg=DIM, bg=BG, font=self.font,
+                           anchor="e", width=8)
+            show = self.cfg["columns"]
+            name.grid(row=i, column=0, sticky="w", padx=(0, 10))
+            if show["price"]:
+                price.grid(row=i, column=1, sticky="e")
+            sig = tk.Label(self.frame, text="…", fg=DIM, bg=BG, font=self.font_bold,
+                           anchor="center", width=7)
+            if show["change"]:
+                chg.grid(row=i, column=2, sticky="e", padx=(8, 0))
+            if show["signal"]:
+                sig.grid(row=i, column=3, sticky="e", padx=(8, 0), pady=1)
+            for lbl in (name, price, chg, sig):
+                self._bind_controls(lbl)
+            self.rows[sym] = {"name": name, "price": price, "chg": chg, "sig": sig,
+                              "tip": Tooltip(sig, self.font_small)}
+
+    def _bind_controls(self, widget):
+        widget.bind("<ButtonPress-1>", self._drag_start)
+        widget.bind("<B1-Motion>", self._drag_move)
+        widget.bind("<Button-3>", self._menu)
+        widget.bind("<MouseWheel>", self._wheel)
+        widget.bind("<Double-Button-1>", lambda e: self.open_settings())
+
+    def _drag_start(self, e):
+        self._dx = e.x_root - self.root.winfo_x()
+        self._dy = e.y_root - self.root.winfo_y()
+
+    def _drag_move(self, e):
+        self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
+
+    def _wheel(self, e):
+        a = float(self.root.attributes("-alpha")) + (0.05 if e.delta > 0 else -0.05)
+        a = min(max(a, 0.2), 1.0)
+        self.root.attributes("-alpha", a)
+        self.cfg["opacity"] = round(a, 2)
+
+    def _menu(self, e):
+        m = tk.Menu(self.root, tearoff=0)
+        m.add_command(label="ตั้งค่า / เลือกหุ้น…", command=self.open_settings)
+        m.add_separator()
+        m.add_command(label="Reload config.json", command=self.reload)
+        m.add_command(label="Open config.json", command=lambda: os.startfile(CONFIG_PATH))
+        m.add_separator()
+        m.add_command(label="Exit", command=self.quit)
+        m.tk_popup(e.x_root, e.y_root)
+
+    # ---- data -----------------------------------------------------------
+    def _start_client(self):
+        gen = self._gen = getattr(self, "_gen", 0) + 1  # ignore events from old clients
+        self.client = TradingViewQuotes(
+            self.cfg["symbols"],
+            on_quote=lambda s, d: self.q.put((gen, "quote", s, d)),
+            on_status=lambda st: self.q.put((gen, "status", st, None)),
+            # candles are only needed for the signal columns
+            timeframe=(str(self.cfg["timeframe"]) if self._signals_shown() else None),
+            on_bars=lambda s, b: self.q.put((gen, "bars", s, b)),
+        )
+        self.client.start()
+
+    def _signals_shown(self):
+        return self.cfg["columns"]["signal"]
+
+    def _drain(self):
+        try:
+            while True:
+                gen, kind, a, b = self.q.get_nowait()
+                if gen != self._gen:
+                    continue
+                if kind == "quote":
+                    self._apply(a, b)
+                elif kind == "bars":
+                    self._apply_signal(a, b)
+                else:
+                    self._set_status(a)
+        except queue.Empty:
+            pass
+        self.root.after(50, self._drain)
+
+    def _set_status(self, st):
+        color = UP if st == "live" else ("#e0b000" if st == "connecting" else DOWN)
+        self.status.config(fg=color)
+
+    def _apply(self, sym, data):
+        row = self.rows.get(sym)
+        if not row:
+            return
+        if data.get("error"):
+            row["price"].config(text="invalid", fg=DOWN)
+            return
+        st = self.last.setdefault(sym, {})
+        prev = st.get("lp")
+        st.update(data)
+
+        if "short_name" in data:
+            row["name"].config(text=data["short_name"])
+        lp = st.get("lp")
+        row["price"].config(text=fmt_price(lp))
+
+        chp = st.get("chp")
+        if chp is not None:
+            row["chg"].config(text=f"{chp:+.2f}%", fg=UP if chp >= 0 else DOWN)
+
+        if prev is not None and lp is not None and lp != prev:
+            up = lp > prev
+            row["price"].config(fg=UP if up else DOWN, bg=FLASH_UP if up else FLASH_DOWN)
+            lbl = row["price"]
+            self.root.after(350, lambda: lbl.winfo_exists() and lbl.config(fg=FG, bg=BG))
+
+    def _apply_signal(self, sym, bars):
+        row = self.rows.get(sym)
+        if not row:
+            return
+        c = self.cfg
+        if c["signal_on_close"] and len(bars) > 1:
+            bars = bars[:-1]  # last bar is still forming
+        closes = [cl for _t, cl in bars]
+        sig = ema_cross_signal(closes, int(c["ema_fast"]), int(c["ema_slow"]))
+        if not sig:
+            row["sig"].config(text="n/a", fg=DIM, bg=BG)
+            row["tip"].set("")
+            return
+        if sig["cross_index"] is None:
+            row["tip"].set(f"เกิน {len(bars)} แท่ง")
+        else:
+            t, cl = bars[sig["cross_index"]]
+            row["tip"].set(f"ตั้งแต่ {fmt_bar_time(t, str(c['timeframe']))} @ {fmt_price(cl)}")
+        buy = sig["side"] == "BUY"
+        fresh = sig["bars_since"] is not None and sig["bars_since"] < int(c["fresh_bars"])
+        row["sig"].config(
+            text=("▲ BUY" if buy else "▼ SELL"),
+            fg=("#ffffff" if fresh else (UP if buy else DOWN)),
+            bg=((UP if buy else DOWN) if fresh else BG),
+        )
+        prev = self.sig_state.get(sym)
+        self.sig_state[sym] = sig["side"]
+        if prev and prev != sig["side"] and c["alert_sound"]:
+            winsound.MessageBeep(winsound.MB_ICONASTERISK if buy else winsound.MB_ICONHAND)
+
+    # ---- settings / lifecycle -------------------------------------------
+    def open_settings(self):
+        if self.settings_win and self.settings_win.winfo_exists():
+            self.settings_win.lift()
+            self.settings_win.focus_force()
+            return
+        self.settings_win = SettingsWindow(self.root, self.cfg, self._on_settings_saved)
+
+    def _on_settings_saved(self, new_cfg):
+        new_cfg["position"] = [self.root.winfo_x(), self.root.winfo_y()]
+        try:
+            save_config(new_cfg)
+        except OSError:
+            pass
+        self.apply_config(new_cfg)
+
+    def apply_config(self, cfg):
+        self.client.stop()
+        self.cfg = cfg
+        self.root.attributes("-alpha", cfg.get("opacity", 0.85))
+        self._set_fonts()
+        self.status.config(font=self.font_small)
+        self._update_header()
+        self._build_rows()
+        self._start_client()
+
+    def reload(self):
+        cfg = load_config()
+        cfg.setdefault("position", [self.root.winfo_x(), self.root.winfo_y()])
+        self.apply_config(cfg)
+
+    def quit(self):
+        self.cfg["position"] = [self.root.winfo_x(), self.root.winfo_y()]
+        try:
+            save_config(self.cfg)
+        except OSError:
+            pass
+        self.client.stop()
+        self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+
+
+if __name__ == "__main__":
+    Overlay().run()
