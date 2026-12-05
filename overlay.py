@@ -13,6 +13,7 @@ highlighted for the first few bars after a fresh cross.
 import json
 import os
 import queue
+import sys
 import tkinter as tk
 import winsound
 from datetime import datetime
@@ -21,7 +22,8 @@ from settings import SettingsWindow
 from signals import ema_cross_signal
 from tv_client import TradingViewQuotes
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# Keep config.json next to the .exe when packaged (PyInstaller), else next to this file.
+HERE = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "config.json")
 
 BG = "#111418"
@@ -140,6 +142,11 @@ class Tooltip:
 class Overlay:
     def __init__(self):
         self.cfg = load_config()
+        if not os.path.exists(CONFIG_PATH):  # first run: write defaults so the user can edit them
+            try:
+                save_config(self.cfg)
+            except OSError:
+                pass
         self.q = queue.Queue()
         self.rows = {}
         self.last = {}
