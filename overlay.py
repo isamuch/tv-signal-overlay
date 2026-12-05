@@ -71,7 +71,7 @@ def tf_label(tf):
 
 def load_config():
     try:
-        with open(CONFIG_PATH, encoding="utf-8") as f:
+        with open(CONFIG_PATH, encoding="utf-8-sig") as f:  # also accept UTF-8 with BOM
             cfg = {**DEFAULTS, **json.load(f)}
         cfg["columns"] = {**DEFAULTS["columns"], **cfg.get("columns", {})}
         return cfg
