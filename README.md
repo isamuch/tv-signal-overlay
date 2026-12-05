@@ -50,7 +50,7 @@ Status dot (top right): 🟢 connected · 🟡 connecting · 🔴 disconnected (
 
 ## Settings
 
-Double-click the overlay to open the settings window (the UI is in Thai).
+Double-click the overlay to open the settings window. The UI is available in English (default) and Thai — switch it with **Language** at the bottom of the settings window.
 
 ![Settings window: symbol search, selected symbols, EMA signal options and column toggles](docs/settings.png)
 
@@ -69,7 +69,8 @@ Edit it from the settings window, or edit the file directly and choose **Reload 
   "alert_sound": true,
   "columns": { "price": true, "change": true, "signal": true },
   "opacity": 0.85,
-  "font_size": 11
+  "font_size": 11,
+  "language": "en"
 }
 ```
 
@@ -82,6 +83,7 @@ Edit it from the settings window, or edit the file directly and choose **Reload 
 | `fresh_bars` | How many bars after a cross the signal keeps its solid background |
 | `alert_sound` | Play a sound when a cross happens |
 | `columns` | Show/hide the price, % change and signal columns |
+| `language` | UI language: `en` (English, default) or `th` (Thai) |
 
 ## Build the .exe yourself
 
@@ -100,6 +102,7 @@ The output is `dist\TVSignalOverlay.exe`.
 | `settings.py` | Settings window and symbol search |
 | `tv_client.py` | TradingView websocket client (quotes and candles) |
 | `signals.py` | EMA and crossover detection (same formula as TradingView's `ta.ema`) |
+| `i18n.py` | UI text in English and Thai |
 
 ## Notes
 

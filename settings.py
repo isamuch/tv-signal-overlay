@@ -6,20 +6,15 @@ import urllib.parse
 import urllib.request
 from tkinter import messagebox, ttk
 
+from i18n import LANGUAGES, t
+
 SEARCH_URL = "https://symbol-search.tradingview.com/symbol_search/v3/"
-TYPES = {
-    "ทั้งหมด": "",
-    "หุ้น": "stock",
-    "คริปโต": "crypto",
-    "Forex": "forex",
-    "ฟิวเจอร์ส": "futures",
-    "ดัชนี": "index",
-    "กองทุน/ETF": "fund",
-}
+# TradingView search_type values; labels come from i18n ("type.<key>")
+TYPES = {"all": "", "stock": "stock", "crypto": "crypto", "forex": "forex",
+         "futures": "futures", "index": "index", "fund": "fund"}
 TIMEFRAMES = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60",
               "4h": "240", "1D": "D", "1W": "W"}
-COLUMNS = {"price": "ราคา", "change": "% เปลี่ยนแปลง",
-           "signal": "Signal BUY/SELL (hover ดูวันที่เริ่ม @ ราคาปิด)"}
+COLUMNS = ("price", "change", "signal")
 EXCHANGE_HINTS = ["", "SET", "TFEX", "NASDAQ", "NYSE", "AMEX", "BINANCE", "OANDA", "FX_IDC", "TVC", "HKEX", "TSE"]
 
 
@@ -51,7 +46,7 @@ def search_symbols(text, search_type="", exchange=""):
 class SettingsWindow(tk.Toplevel):
     def __init__(self, master, cfg, on_save):
         super().__init__(master)
-        self.title("ตั้งค่า TV Signal Overlay")
+        self.title(t("settings.title"))
         self.attributes("-topmost", True)
         self.geometry("860x640")
         self.minsize(700, 420)
@@ -75,7 +70,7 @@ class SettingsWindow(tk.Toplevel):
         body.rowconfigure(0, weight=1)
 
         # -- left: search
-        left = ttk.LabelFrame(body, text="ค้นหา Symbol")
+        left = ttk.LabelFrame(body, text=t("settings.search"))
         left.grid(row=0, column=0, sticky="nsew")
         left.columnconfigure(0, weight=1)
         left.rowconfigure(2, weight=1)
@@ -91,12 +86,14 @@ class SettingsWindow(tk.Toplevel):
 
         flt = ttk.Frame(left)
         flt.grid(row=1, column=0, sticky="ew", padx=6)
-        ttk.Label(flt, text="ประเภท").pack(side="left")
-        self.type_var = tk.StringVar(value="ทั้งหมด")
-        cb = ttk.Combobox(flt, textvariable=self.type_var, values=list(TYPES), state="readonly", width=11)
+        ttk.Label(flt, text=t("settings.type")).pack(side="left")
+        self.type_labels = {t(f"type.{k}"): v for k, v in TYPES.items()}
+        self.type_var = tk.StringVar(value=t("type.all"))
+        cb = ttk.Combobox(flt, textvariable=self.type_var, values=list(self.type_labels),
+                          state="readonly", width=11)
         cb.pack(side="left", padx=(4, 12))
         cb.bind("<<ComboboxSelected>>", lambda e: self._search_now())
-        ttk.Label(flt, text="ตลาด").pack(side="left")
+        ttk.Label(flt, text=t("settings.exchange")).pack(side="left")
         self.exch_var = tk.StringVar()
         ce = ttk.Combobox(flt, textvariable=self.exch_var, values=EXCHANGE_HINTS, width=10)
         ce.pack(side="left", padx=4)
@@ -105,7 +102,8 @@ class SettingsWindow(tk.Toplevel):
 
         cols = ("ticker", "description", "type")
         self.tree = ttk.Treeview(left, columns=cols, show="headings", selectmode="extended")
-        for c, text, w in (("ticker", "Symbol", 150), ("description", "ชื่อ", 240), ("type", "ประเภท", 70)):
+        for c, text, w in (("ticker", t("settings.col_symbol"), 150), ("description", t("settings.col_name"), 240),
+                            ("type", t("settings.col_type"), 70)):
             self.tree.heading(c, text=text)
             self.tree.column(c, width=w, anchor="w", stretch=(c == "description"))
         self.tree.grid(row=2, column=0, sticky="nsew", padx=6, pady=6)
@@ -114,16 +112,16 @@ class SettingsWindow(tk.Toplevel):
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.bind("<Double-1>", lambda e: self._add_selected())
 
-        self.search_status = ttk.Label(left, text="พิมพ์ชื่อหุ้น เช่น PTT, AAPL, BTC", foreground="#777")
+        self.search_status = ttk.Label(left, text=t("settings.search_hint"), foreground="#777")
         self.search_status.grid(row=3, column=0, sticky="w", padx=6, pady=(0, 6))
 
         # -- middle: add button
         mid = ttk.Frame(body)
         mid.grid(row=0, column=1, padx=6)
-        ttk.Button(mid, text="เพิ่ม →", command=self._add_selected).pack(pady=4)
+        ttk.Button(mid, text=t("settings.add"), command=self._add_selected).pack(pady=4)
 
         # -- right: chosen list
-        right = ttk.LabelFrame(body, text="แสดงบน Overlay")
+        right = ttk.LabelFrame(body, text=t("settings.shown"))
         right.grid(row=0, column=2, sticky="nsew")
         right.columnconfigure(0, weight=1)
         right.rowconfigure(0, weight=1)
@@ -136,9 +134,9 @@ class SettingsWindow(tk.Toplevel):
 
         btns = ttk.Frame(right)
         btns.grid(row=0, column=1, sticky="n", padx=(0, 6), pady=6)
-        ttk.Button(btns, text="▲ ขึ้น", width=8, command=lambda: self._move(-1)).pack(pady=2)
-        ttk.Button(btns, text="▼ ลง", width=8, command=lambda: self._move(1)).pack(pady=2)
-        ttk.Button(btns, text="ลบ", width=8, command=self._remove).pack(pady=(12, 2))
+        ttk.Button(btns, text=t("settings.up"), width=8, command=lambda: self._move(-1)).pack(pady=2)
+        ttk.Button(btns, text=t("settings.down"), width=8, command=lambda: self._move(1)).pack(pady=2)
+        ttk.Button(btns, text=t("settings.remove"), width=8, command=self._remove).pack(pady=(12, 2))
 
         manual = ttk.Frame(right)
         manual.grid(row=1, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 6))
@@ -147,14 +145,14 @@ class SettingsWindow(tk.Toplevel):
         me = ttk.Entry(manual, textvariable=self.manual_var)
         me.grid(row=0, column=0, sticky="ew")
         me.bind("<Return>", lambda e: self._add_manual())
-        ttk.Button(manual, text="เพิ่มเอง", command=self._add_manual).grid(row=0, column=1, padx=(4, 0))
-        ttk.Label(manual, text="รูปแบบ EXCHANGE:SYMBOL เช่น SET:PTT", foreground="#777").grid(
+        ttk.Button(manual, text=t("settings.add_manual"), command=self._add_manual).grid(row=0, column=1, padx=(4, 0))
+        ttk.Label(manual, text=t("settings.manual_hint"), foreground="#777").grid(
             row=1, column=0, columnspan=2, sticky="w")
 
         # -- signal options
-        sigf = ttk.LabelFrame(self, text="สัญญาณ EMA Cross")
+        sigf = ttk.LabelFrame(self, text=t("settings.signal"))
         sigf.pack(fill="x", padx=8, pady=(0, 6))
-        ttk.Label(sigf, text="Timeframe").pack(side="left", padx=(6, 4), pady=6)
+        ttk.Label(sigf, text=t("settings.timeframe")).pack(side="left", padx=(6, 4), pady=6)
         cur_tf = str(self.cfg.get("timeframe", "D"))
         self.tf_var = tk.StringVar(value=next((k for k, v in TIMEFRAMES.items() if v == cur_tf), cur_tf))
         ttk.Combobox(sigf, textvariable=self.tf_var, values=list(TIMEFRAMES), state="readonly",
@@ -166,32 +164,36 @@ class SettingsWindow(tk.Toplevel):
         ttk.Label(sigf, text="/").pack(side="left")
         ttk.Spinbox(sigf, from_=3, to=400, textvariable=self.slow_var, width=4).pack(side="left", padx=(2, 16))
         self.close_var = tk.BooleanVar(value=self.cfg.get("signal_on_close", False))
-        ttk.Checkbutton(sigf, text="ใช้เฉพาะแท่งที่ปิดแล้ว", variable=self.close_var).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(sigf, text=t("settings.closed_only"), variable=self.close_var).pack(side="left", padx=(0, 12))
         self.sound_var = tk.BooleanVar(value=self.cfg.get("alert_sound", True))
-        ttk.Checkbutton(sigf, text="เสียงเตือนเมื่อเกิด cross", variable=self.sound_var).pack(side="left")
+        ttk.Checkbutton(sigf, text=t("settings.sound"), variable=self.sound_var).pack(side="left")
 
         # -- column visibility
-        colf = ttk.LabelFrame(self, text="คอลัมน์ที่แสดง")
+        colf = ttk.LabelFrame(self, text=t("settings.columns"))
         colf.pack(fill="x", padx=8, pady=(0, 6))
         shown = self.cfg.get("columns", {})
         self.col_vars = {}
-        for key, text in COLUMNS.items():
+        for key in COLUMNS:
             var = tk.BooleanVar(value=shown.get(key, True))
             self.col_vars[key] = var
-            ttk.Checkbutton(colf, text=text, variable=var).pack(side="left", padx=6, pady=6)
+            ttk.Checkbutton(colf, text=t(f"settings.col.{key}"), variable=var).pack(side="left", padx=6, pady=6)
 
         # -- bottom: appearance + save
         bottom = ttk.Frame(self)
         bottom.pack(fill="x", padx=8, pady=(0, 8))
-        ttk.Label(bottom, text="ขนาดตัวอักษร").pack(side="left")
+        ttk.Label(bottom, text=t("settings.font_size")).pack(side="left")
         self.font_var = tk.IntVar(value=self.cfg.get("font_size", 11))
         ttk.Spinbox(bottom, from_=7, to=32, textvariable=self.font_var, width=4).pack(side="left", padx=(4, 16))
-        ttk.Label(bottom, text="ความทึบ").pack(side="left")
+        ttk.Label(bottom, text=t("settings.opacity")).pack(side="left")
         self.alpha_var = tk.DoubleVar(value=self.cfg.get("opacity", 0.85))
-        ttk.Scale(bottom, from_=0.2, to=1.0, variable=self.alpha_var, length=140).pack(side="left", padx=4)
+        ttk.Scale(bottom, from_=0.2, to=1.0, variable=self.alpha_var, length=140).pack(side="left", padx=(4, 16))
+        ttk.Label(bottom, text=t("settings.language")).pack(side="left")
+        self.lang_var = tk.StringVar(value=LANGUAGES.get(self.cfg.get("language", "en"), "English"))
+        ttk.Combobox(bottom, textvariable=self.lang_var, values=list(LANGUAGES.values()),
+                     state="readonly", width=8).pack(side="left", padx=4)
 
-        ttk.Button(bottom, text="ยกเลิก", command=self.destroy).pack(side="right")
-        ttk.Button(bottom, text="บันทึก", command=self._save).pack(side="right", padx=6)
+        ttk.Button(bottom, text=t("settings.cancel"), command=self.destroy).pack(side="right")
+        ttk.Button(bottom, text=t("settings.save"), command=self._save).pack(side="right", padx=6)
 
     # ---- search ---------------------------------------------------------
     def _schedule_search(self):
@@ -206,9 +208,9 @@ class SettingsWindow(tk.Toplevel):
             return
         self._search_seq += 1
         seq = self._search_seq
-        stype = TYPES.get(self.type_var.get(), "")
+        stype = self.type_labels.get(self.type_var.get(), "")
         exch = self.exch_var.get().strip().upper()
-        self.search_status.config(text="กำลังค้นหา…")
+        self.search_status.config(text=t("settings.searching"))
 
         def work():
             try:
@@ -227,9 +229,9 @@ class SettingsWindow(tk.Toplevel):
         for i, r in enumerate(results):
             self.tree.insert("", "end", iid=str(i), values=(r["ticker"], r["description"], r["type"]))
         if err:
-            self.search_status.config(text=f"ค้นหาไม่สำเร็จ: {err}")
+            self.search_status.config(text=t("settings.search_failed", err=err))
         else:
-            self.search_status.config(text=f"พบ {len(results)} รายการ — ดับเบิลคลิกเพื่อเพิ่ม")
+            self.search_status.config(text=t("settings.found", n=len(results)))
 
     # ---- list editing ---------------------------------------------------
     def _current(self):
@@ -274,16 +276,16 @@ class SettingsWindow(tk.Toplevel):
     def _save(self):
         symbols = self._current()
         if not symbols:
-            messagebox.showwarning("ตั้งค่า", "กรุณาเลือกอย่างน้อย 1 symbol", parent=self)
+            messagebox.showwarning(t("settings.warn_title"), t("settings.need_symbol"), parent=self)
             return
         try:
             font_size = int(self.font_var.get())
             fast, slow = int(self.fast_var.get()), int(self.slow_var.get())
         except (tk.TclError, ValueError):
-            messagebox.showwarning("ตั้งค่า", "กรุณากรอกตัวเลขให้ถูกต้อง", parent=self)
+            messagebox.showwarning(t("settings.warn_title"), t("settings.bad_number"), parent=self)
             return
         if fast >= slow:
-            messagebox.showwarning("ตั้งค่า", "EMA เร็วต้องน้อยกว่า EMA ช้า", parent=self)
+            messagebox.showwarning(t("settings.warn_title"), t("settings.fast_lt_slow"), parent=self)
             return
         self.cfg.update({
             "timeframe": TIMEFRAMES.get(self.tf_var.get(), self.tf_var.get()),
@@ -295,6 +297,7 @@ class SettingsWindow(tk.Toplevel):
             "symbols": symbols,
             "font_size": max(7, min(font_size, 32)),
             "opacity": round(float(self.alpha_var.get()), 2),
+            "language": next((k for k, v in LANGUAGES.items() if v == self.lang_var.get()), "en"),
         })
         self.on_save(self.cfg)
         self.destroy()

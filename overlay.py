@@ -18,6 +18,7 @@ import tkinter as tk
 import winsound
 from datetime import datetime
 
+from i18n import set_language, t
 from settings import SettingsWindow
 from signals import ema_cross_signal
 from tv_client import TradingViewQuotes
@@ -44,6 +45,7 @@ DEFAULTS = {
     "opacity": 0.85,
     "font_size": 11,
     "position": [40, 40],
+    "language": "en",         # "en" or "th"
     "timeframe": "D",         # TradingView resolution: 1, 5, 15, 30, 60, 240, D, W
     "ema_fast": 12,           # EMAs are calculated from candle close prices
     "ema_slow": 26,
@@ -142,6 +144,7 @@ class Tooltip:
 class Overlay:
     def __init__(self):
         self.cfg = load_config()
+        set_language(self.cfg["language"])
         if not os.path.exists(CONFIG_PATH):  # first run: write defaults so the user can edit them
             try:
                 save_config(self.cfg)
@@ -243,12 +246,12 @@ class Overlay:
 
     def _menu(self, e):
         m = tk.Menu(self.root, tearoff=0)
-        m.add_command(label="ตั้งค่า / เลือกหุ้น…", command=self.open_settings)
+        m.add_command(label=t("menu.settings"), command=self.open_settings)
         m.add_separator()
-        m.add_command(label="Reload config.json", command=self.reload)
-        m.add_command(label="Open config.json", command=lambda: os.startfile(CONFIG_PATH))
+        m.add_command(label=t("menu.reload"), command=self.reload)
+        m.add_command(label=t("menu.open_config"), command=lambda: os.startfile(CONFIG_PATH))
         m.add_separator()
-        m.add_command(label="Exit", command=self.quit)
+        m.add_command(label=t("menu.exit"), command=self.quit)
         m.tk_popup(e.x_root, e.y_root)
 
     # ---- data -----------------------------------------------------------
@@ -327,10 +330,10 @@ class Overlay:
             row["tip"].set("")
             return
         if sig["cross_index"] is None:
-            row["tip"].set(f"เกิน {len(bars)} แท่ง")
+            row["tip"].set(t("tip.no_cross", n=len(bars)))
         else:
-            t, cl = bars[sig["cross_index"]]
-            row["tip"].set(f"ตั้งแต่ {fmt_bar_time(t, str(c['timeframe']))} @ {fmt_price(cl)}")
+            ts, cl = bars[sig["cross_index"]]
+            row["tip"].set(t("tip.since", date=fmt_bar_time(ts, str(c["timeframe"])), price=fmt_price(cl)))
         buy = sig["side"] == "BUY"
         fresh = sig["bars_since"] is not None and sig["bars_since"] < int(c["fresh_bars"])
         row["sig"].config(
@@ -362,6 +365,7 @@ class Overlay:
     def apply_config(self, cfg):
         self.client.stop()
         self.cfg = cfg
+        set_language(cfg.get("language", "en"))
         self.root.attributes("-alpha", cfg.get("opacity", 0.85))
         self._set_fonts()
         self.status.config(font=self.font_small)
