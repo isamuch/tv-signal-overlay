@@ -1,0 +1,109 @@
+name: Release
+
+# Push a version tag to publish a release:
+#   git tag v1.3.0
+#   git push origin v1.3.0
+# Run it manually from the Actions tab (workflow_dispatch) for a dry run: it builds and
+# smoke-tests the .exe and uploads it as a workflow artifact, but publishes nothing.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    needs: tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller==6.22.3
+
+      - name: Build TVSignalOverlay.exe
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name TVSignalOverlay overlay.py
+
+      - name: Smoke test the .exe
+        shell: pwsh
+        run: |
+          # Start the packaged app in an empty folder: it must stay running and write its
+          # default config.json there (proves imports, Tk and the frozen config path work).
+          $dir = Join-Path $env:RUNNER_TEMP "smoke"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item dist\TVSignalOverlay.exe $dir
+          $exe = Join-Path $dir "TVSignalOverlay.exe"
+          Start-Process $exe | Out-Null
+          Start-Sleep -Seconds 15
+          $procs = @(Get-CimInstance Win32_Process -Filter "Name='TVSignalOverlay.exe'" |
+                     Where-Object { $_.ExecutablePath -eq $exe })
+          $config = Join-Path $dir "config.json"
+          $ok = $procs.Count -gt 0 -and (Test-Path $config)
+          if (Test-Path $config) { Get-Content $config }
+          $procs | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          if (-not $ok) { throw "Smoke test failed: running=$($procs.Count) config=$(Test-Path $config)" }
+          $cfg = Get-Content $config -Raw | ConvertFrom-Json
+          if ($cfg.symbols.Count -lt 1) { throw "Default config has no symbols" }
+          "Smoke test passed: app running, default config written."
+
+      - name: Write SHA-256 checksum
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist\TVSignalOverlay.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  TVSignalOverlay.exe" | Out-File dist\SHA256SUMS.txt -Encoding ascii
+          Get-Content dist\SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TVSignalOverlay
+          path: |
+            dist/TVSignalOverlay.exe
+            dist/SHA256SUMS.txt
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # only this job can create the release
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: TVSignalOverlay
+          path: dist
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading the new build to it."
+            gh release upload "$TAG" dist/TVSignalOverlay.exe dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" dist/TVSignalOverlay.exe dist/SHA256SUMS.txt \
+              --verify-tag --title "$TAG" --generate-notes
+          fi

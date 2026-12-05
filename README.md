@@ -104,6 +104,17 @@ python -m unittest discover -s tests -t .
 
 The tests use only the standard library. The GUI tests open real Tk windows with a fake data feed, so no network access is needed. GitHub Actions runs them on Windows with Python 3.10–3.13 for every push to `main` and every pull request.
 
+## Releasing
+
+Releases are built by GitHub Actions ([`release.yml`](.github/workflows/release.yml)). Push a version tag:
+
+```powershell
+git tag v1.3.0
+git push origin v1.3.0
+```
+
+The workflow runs the full test suite, builds `TVSignalOverlay.exe` with PyInstaller on a clean Windows runner, checks that the .exe starts and writes its default config, and publishes a GitHub release with the .exe and a `SHA256SUMS.txt` checksum. Running the workflow manually from the Actions tab does a dry run: it builds and tests the .exe and attaches it to the run, without publishing a release.
+
 ## Project structure
 
 | File | Purpose |
