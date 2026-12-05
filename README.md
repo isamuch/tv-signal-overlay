@@ -1,5 +1,7 @@
 # TV Signal Overlay
 
+[![Tests](https://github.com/isamuch/tv-signal-overlay/actions/workflows/tests.yml/badge.svg)](https://github.com/isamuch/tv-signal-overlay/actions/workflows/tests.yml)
+
 A small always-on-top overlay for Windows that streams live prices from TradingView and shows an **EMA12 / EMA26 crossover** signal (BUY / SELL).
 
 ![Overlay showing prices and EMA signals, with the hover tooltip on BTCUSDT](docs/overlay.png)
@@ -100,7 +102,7 @@ The output is `dist\TVSignalOverlay.exe`.
 python -m unittest discover -s tests -t .
 ```
 
-The tests use only the standard library. The GUI tests open real Tk windows with a fake data feed, so no network access is needed.
+The tests use only the standard library. The GUI tests open real Tk windows with a fake data feed, so no network access is needed. GitHub Actions runs them on Windows with Python 3.10–3.13 for every push to `main` and every pull request.
 
 ## Project structure
 
