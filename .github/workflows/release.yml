@@ -69,7 +69,8 @@ jobs:
         shell: pwsh
         run: |
           $h = (Get-FileHash dist\TVSignalOverlay.exe -Algorithm SHA256).Hash.ToLower()
-          "$h  TVSignalOverlay.exe" | Out-File dist\SHA256SUMS.txt -Encoding ascii
+          # LF line ending so `sha256sum -c SHA256SUMS.txt` works on Linux/macOS/Git Bash too
+          [IO.File]::WriteAllText("$PWD\dist\SHA256SUMS.txt", "$h  TVSignalOverlay.exe`n")
           Get-Content dist\SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
