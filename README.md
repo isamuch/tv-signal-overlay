@@ -2,13 +2,7 @@
 
 A small always-on-top overlay for Windows that streams live prices from TradingView and shows an **EMA12 / EMA26 crossover** signal (BUY / SELL).
 
-```
-EMA12/26 · 1D                                   ●
-BTCUSDT   44,801.98   -1.53%   ▼ SELL
-XAUUSD     3,794.59   +1.64%   ▼ SELL
-USOIL         83.08   -1.51%   ▼ SELL
-USDTHB       33.905   +0.28%   ▲ BUY   ← hover: since 16/09/26 @ 33.363
-```
+![Overlay showing prices and EMA signals, with the hover tooltip on BTCUSDT](docs/overlay.png)
 
 ## Features
 
@@ -53,6 +47,12 @@ Or double-click `run.bat` to start it without a console window.
 | Hover BUY/SELL | Show signal start date @ close price |
 
 Status dot (top right): 🟢 connected · 🟡 connecting · 🔴 disconnected (reconnects automatically)
+
+## Settings
+
+Double-click the overlay to open the settings window (the UI is in Thai).
+
+![Settings window: symbol search, selected symbols, EMA signal options and column toggles](docs/settings.png)
 
 ## Configuration (`config.json`)
 
