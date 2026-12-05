@@ -10,6 +10,7 @@ Signal column: EMA fast/slow crossover (default EMA12/26) on the timeframe set
 in config.json / settings. "▲ BUY" while EMA12 > EMA26, "▼ SELL" while below;
 highlighted for the first few bars after a fresh cross.
 """
+import ctypes
 import json
 import os
 import queue
@@ -18,7 +19,7 @@ import tkinter as tk
 import winsound
 from datetime import datetime
 
-from i18n import set_language, t
+from i18n import STRINGS, set_language, t
 from settings import SettingsWindow
 from signals import ema_cross_signal
 from tv_client import TradingViewQuotes
@@ -60,23 +61,91 @@ DEFAULTS = {
 }
 COLUMN_KEYS = ("price", "change", "signal")
 TF_LABEL = {"D": "1D", "W": "1W", "M": "1M"}
+TIMEFRAMES = {"1", "3", "5", "15", "30", "45", "60", "120", "180", "240", "D", "W", "M"}
+MAX_SYMBOLS = 50
 
 
 def tf_label(tf):
+    tf = str(tf)
     if tf in TF_LABEL:
         return TF_LABEL[tf]
-    m = int(tf)
+    try:
+        m = int(tf)
+    except ValueError:
+        return tf
     return f"{m // 60}h" if m >= 60 and m % 60 == 0 else f"{m}m"
+
+
+def _int_in(v, lo, hi):
+    return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+
+
+def sanitize_config(raw):
+    """Merge a parsed config with DEFAULTS, replacing any missing or invalid value with its
+    default, so a hand-edited config.json can never crash the overlay."""
+    d = json.loads(json.dumps(DEFAULTS))  # deep copy
+    if not isinstance(raw, dict):
+        return d
+    cfg = dict(d)
+    syms = raw.get("symbols")
+    if isinstance(syms, list):
+        clean = [x.strip() for x in syms if isinstance(x, str) and x.strip()]
+        if clean:
+            cfg["symbols"] = list(dict.fromkeys(clean))[:MAX_SYMBOLS]
+    op = raw.get("opacity")
+    if isinstance(op, (int, float)) and not isinstance(op, bool) and 0.2 <= op <= 1.0:
+        cfg["opacity"] = float(op)
+    if _int_in(raw.get("font_size"), 7, 32):
+        cfg["font_size"] = raw["font_size"]
+    pos = raw.get("position")
+    if isinstance(pos, list) and len(pos) == 2 and all(_int_in(v, -100000, 100000) for v in pos):
+        cfg["position"] = pos
+    if raw.get("language") in STRINGS:
+        cfg["language"] = raw["language"]
+    if str(raw.get("timeframe")) in TIMEFRAMES:
+        cfg["timeframe"] = str(raw["timeframe"])
+    fast, slow = raw.get("ema_fast"), raw.get("ema_slow")
+    if _int_in(fast, 1, 500) and _int_in(slow, 2, 1000) and fast < slow:
+        cfg["ema_fast"], cfg["ema_slow"] = fast, slow
+    for key in ("signal_on_close", "alert_sound"):
+        if isinstance(raw.get(key), bool):
+            cfg[key] = raw[key]
+    if _int_in(raw.get("fresh_bars"), 0, 1000):
+        cfg["fresh_bars"] = raw["fresh_bars"]
+    cols = raw.get("columns")
+    if isinstance(cols, dict):
+        cfg["columns"] = {k: (cols[k] if isinstance(cols.get(k), bool) else d["columns"][k])
+                          for k in COLUMN_KEYS}
+    return cfg
+
+
+def read_config_file():
+    """Parsed config.json contents; raises OSError/ValueError if missing or not valid JSON."""
+    with open(CONFIG_PATH, encoding="utf-8-sig") as f:  # also accept UTF-8 with BOM
+        return json.load(f)
 
 
 def load_config():
     try:
-        with open(CONFIG_PATH, encoding="utf-8-sig") as f:  # also accept UTF-8 with BOM
-            cfg = {**DEFAULTS, **json.load(f)}
-        cfg["columns"] = {**DEFAULTS["columns"], **cfg.get("columns", {})}
-        return cfg
+        return sanitize_config(read_config_file())
     except (OSError, ValueError):  # missing or broken config -> program defaults
-        return json.loads(json.dumps(DEFAULTS))  # deep copy
+        return sanitize_config(None)
+
+
+def virtual_screen():
+    """(left, top, right, bottom) of the whole desktop across all monitors."""
+    try:
+        gsm = ctypes.windll.user32.GetSystemMetrics
+        x, y = gsm(76), gsm(77)  # SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN
+        return x, y, x + gsm(78), y + gsm(79)  # SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN
+    except (AttributeError, OSError):
+        return 0, 0, 1920, 1080
+
+
+def on_screen(x, y, margin=40):
+    """True if a window placed at (x, y) would still be grabbable on some monitor."""
+    left, top, right, bottom = virtual_screen()
+    return left - margin <= x <= right - margin and top <= y <= bottom - margin
 
 
 def save_config(cfg):
@@ -91,8 +160,10 @@ def fmt_bar_time(ts, timeframe):
 
 
 def fmt_price(v):
-    if v is None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
         return "—"
+    if v == 0:
+        return "0.00"
     if abs(v) >= 1000:
         return f"{v:,.2f}"
     if abs(v) >= 1:
@@ -160,8 +231,11 @@ class Overlay:
         self.root.attributes("-topmost", True)    # stay above other windows
         self.root.attributes("-alpha", self.cfg.get("opacity", 0.85))
         self.root.configure(bg=BG)
-        x, y = self.cfg.get("position", [40, 40])
+        x, y = self.cfg["position"]
+        if not on_screen(x, y):  # e.g. saved on a monitor that is no longer connected
+            x, y = DEFAULTS["position"]
         self.root.geometry(f"+{x}+{y}")
+        self._dx = self._dy = 0
 
         self._set_fonts()
         self.settings_win = None
@@ -172,16 +246,17 @@ class Overlay:
         self.header.grid(row=0, column=0, columnspan=3, sticky="w")
         self.status = tk.Label(self.frame, text="●", fg=DIM, bg=BG, font=self.font_small)
         self.status.grid(row=0, column=3, sticky="e")
-        self._bind_controls(self.header)
         self._update_header()
 
         self._build_rows()
+        # Bound once on the root: events on every label in this window bubble up to it.
+        # (Binding the labels too made right-click open two menus and the wheel step twice.)
         self._bind_controls(self.root)
 
         self.client = None
         self._start_client()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
-        self.root.after(50, self._drain)
+        self._drain_job = self.root.after(50, self._drain)
 
     # ---- UI -------------------------------------------------------------
     def _set_fonts(self):
@@ -219,17 +294,23 @@ class Overlay:
                 chg.grid(row=i, column=2, sticky="e", padx=(8, 0))
             if show["signal"]:
                 sig.grid(row=i, column=3, sticky="e", padx=(8, 0), pady=1)
-            for lbl in (name, price, chg, sig):
-                self._bind_controls(lbl)
             self.rows[sym] = {"name": name, "price": price, "chg": chg, "sig": sig,
                               "tip": Tooltip(sig, self.font_small)}
 
     def _bind_controls(self, widget):
-        widget.bind("<ButtonPress-1>", self._drag_start)
-        widget.bind("<B1-Motion>", self._drag_move)
-        widget.bind("<Button-3>", self._menu)
-        widget.bind("<MouseWheel>", self._wheel)
-        widget.bind("<Double-Button-1>", lambda e: self.open_settings())
+        def mine(handler):  # ignore events from other toplevels (menus, tooltips)
+            return lambda e: handler(e) if self._in_overlay(e) else None
+        widget.bind("<ButtonPress-1>", mine(self._drag_start))
+        widget.bind("<B1-Motion>", mine(self._drag_move))
+        widget.bind("<Button-3>", mine(self._menu))
+        widget.bind("<MouseWheel>", mine(self._wheel))
+        widget.bind("<Double-Button-1>", mine(lambda e: self.open_settings()))
+
+    def _in_overlay(self, e):
+        try:
+            return e.widget.winfo_toplevel() is self.root
+        except (AttributeError, KeyError, tk.TclError):
+            return False
 
     def _drag_start(self, e):
         self._dx = e.x_root - self.root.winfo_x()
@@ -249,10 +330,18 @@ class Overlay:
         m.add_command(label=t("menu.settings"), command=self.open_settings)
         m.add_separator()
         m.add_command(label=t("menu.reload"), command=self.reload)
-        m.add_command(label=t("menu.open_config"), command=lambda: os.startfile(CONFIG_PATH))
+        m.add_command(label=t("menu.open_config"), command=self._open_config)
         m.add_separator()
         m.add_command(label=t("menu.exit"), command=self.quit)
         m.tk_popup(e.x_root, e.y_root)
+
+    def _open_config(self):
+        try:
+            if not os.path.exists(CONFIG_PATH):
+                save_config(self.cfg)
+            os.startfile(CONFIG_PATH)
+        except OSError:
+            pass
 
     # ---- data -----------------------------------------------------------
     def _start_client(self):
@@ -272,19 +361,24 @@ class Overlay:
 
     def _drain(self):
         try:
-            while True:
-                gen, kind, a, b = self.q.get_nowait()
+            for _ in range(500):  # bounded, so a flood of messages can't freeze the UI
+                try:
+                    gen, kind, a, b = self.q.get_nowait()
+                except queue.Empty:
+                    break
                 if gen != self._gen:
                     continue
-                if kind == "quote":
-                    self._apply(a, b)
-                elif kind == "bars":
-                    self._apply_signal(a, b)
-                else:
-                    self._set_status(a)
-        except queue.Empty:
-            pass
-        self.root.after(50, self._drain)
+                try:
+                    if kind == "quote":
+                        self._apply(a, b)
+                    elif kind == "bars":
+                        self._apply_signal(a, b)
+                    else:
+                        self._set_status(a)
+                except Exception:  # one bad update must never stop all future updates
+                    pass
+        finally:
+            self._drain_job = self.root.after(50, self._drain)
 
     def _set_status(self, st):
         color = UP if st == "live" else ("#e0b000" if st == "connecting" else DOWN)
@@ -307,10 +401,10 @@ class Overlay:
         row["price"].config(text=fmt_price(lp))
 
         chp = st.get("chp")
-        if chp is not None:
+        if isinstance(chp, (int, float)) and not isinstance(chp, bool):
             row["chg"].config(text=f"{chp:+.2f}%", fg=UP if chp >= 0 else DOWN)
 
-        if prev is not None and lp is not None and lp != prev:
+        if isinstance(prev, (int, float)) and isinstance(lp, (int, float)) and lp != prev:
             up = lp > prev
             row["price"].config(fg=UP if up else DOWN, bg=FLASH_UP if up else FLASH_DOWN)
             lbl = row["price"]
@@ -321,6 +415,7 @@ class Overlay:
         if not row:
             return
         c = self.cfg
+        bars = [b for b in bars if isinstance(b[1], (int, float))]
         if c["signal_on_close"] and len(bars) > 1:
             bars = bars[:-1]  # last bar is still forming
         closes = [cl for _t, cl in bars]
@@ -355,6 +450,7 @@ class Overlay:
         self.settings_win = SettingsWindow(self.root, self.cfg, self._on_settings_saved)
 
     def _on_settings_saved(self, new_cfg):
+        new_cfg = sanitize_config(new_cfg)
         new_cfg["position"] = [self.root.winfo_x(), self.root.winfo_y()]
         try:
             save_config(new_cfg)
@@ -374,21 +470,32 @@ class Overlay:
         self._start_client()
 
     def reload(self):
-        cfg = load_config()
-        cfg.setdefault("position", [self.root.winfo_x(), self.root.winfo_y()])
-        self.apply_config(cfg)
+        self.apply_config(load_config())
 
     def quit(self):
         # Only persist what the overlay itself changes (position, wheel opacity). Re-read the
         # file first so edits made elsewhere while we were running are not overwritten.
         try:
-            cfg = load_config()
-            cfg["position"] = [self.root.winfo_x(), self.root.winfo_y()]
-            cfg["opacity"] = self.cfg.get("opacity", cfg["opacity"])
-            save_config(cfg)
-        except OSError:
+            try:
+                raw = read_config_file()
+            except FileNotFoundError:
+                raw = self.cfg
+            # A file that exists but isn't valid JSON is left alone so the user's edits survive.
+            if isinstance(raw, dict):
+                raw["position"] = [self.root.winfo_x(), self.root.winfo_y()]
+                raw["opacity"] = self.cfg["opacity"]
+                save_config(raw)
+        except (OSError, ValueError):
             pass
+        self.close()
+
+    def close(self):
+        """Stop the data stream and the update loop, then destroy the window."""
         self.client.stop()
+        try:
+            self.root.after_cancel(self._drain_job)
+        except (tk.TclError, ValueError):
+            pass
         self.root.destroy()
 
     def run(self):

@@ -5,7 +5,7 @@ def ema(values, period):
     """Exponential moving average, seeded with the SMA of the first `period` values
     (same as TradingView's ta.ema). Returns a list aligned with `values`, None until ready."""
     out = [None] * len(values)
-    if len(values) < period:
+    if period < 1 or len(values) < period:
         return out
     k = 2 / (period + 1)
     prev = sum(values[:period]) / period
@@ -23,7 +23,15 @@ def ema_cross_signal(closes, fast=12, slow=26):
     bars_since  - bars since the last crossover (0 = crossed on the latest bar),
                   None if no cross happened within the loaded history
     cross_index - index in `closes` of the first bar of the current signal, or None
+
+    Returns None when the periods are invalid (need 1 <= fast < slow) or there is not
+    enough data. None values in `closes` are dropped (callers should pass clean data so
+    cross_index lines up with their bars).
     """
+    if not (isinstance(fast, int) and isinstance(slow, int)) or not 1 <= fast < slow:
+        return None
+    if any(c is None for c in closes):
+        closes = [c for c in closes if c is not None]
     if len(closes) < slow + 1:
         return None
     f, s = ema(closes, fast), ema(closes, slow)

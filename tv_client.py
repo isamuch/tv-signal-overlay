@@ -4,8 +4,13 @@ Connects anonymously, subscribes to a list of symbols and calls
 `on_quote(symbol, data)` whenever a quote field update arrives. If a
 `timeframe` is given it also streams candles (one chart session per symbol,
 the anonymous limit) and calls `on_bars(symbol, bars)` with a list of
-(bar_open_unix_time, close) tuples, oldest -> newest. Reconnects automatically if the connection drops.
+(bar_open_unix_time, close) tuples, oldest -> newest (an empty list if the
+symbol can't be charted). Reconnects automatically if the connection drops.
+
+Everything received from the server is treated as untrusted: malformed
+messages are ignored instead of raising inside the websocket thread.
 """
+import logging
 import json
 import random
 import re
@@ -20,6 +25,15 @@ HEADERS = {"Origin": "https://www.tradingview.com"}
 FIELDS = ["lp", "ch", "chp", "short_name", "description", "currency_code", "update_mode"]
 
 _FRAME_RE = re.compile(r"~m~(\d+)~m~")
+MAX_SYMBOLS = 50  # each symbol opens one chart session; keep it bounded
+log = logging.getLogger(__name__)
+
+
+def _num(v):
+    """Return v if it is a real number (not bool/NaN), else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        return None
+    return v
 
 
 def _rand_id(prefix):
@@ -51,7 +65,7 @@ def _split(raw: str):
 class TradingViewQuotes:
     def __init__(self, symbols, on_quote, on_status=None,
                  timeframe=None, on_bars=None, n_bars=300):
-        self.symbols = list(symbols)
+        self.symbols = [s for s in dict.fromkeys(symbols) if isinstance(s, str) and s][:MAX_SYMBOLS]
         self.on_quote = on_quote
         self.on_status = on_status or (lambda s: None)
         self.timeframe = timeframe
@@ -69,9 +83,10 @@ class TradingViewQuotes:
 
     def stop(self):
         self._stop.set()
-        if self._ws:
+        ws = self._ws
+        if ws:
             try:
-                self._ws.close()
+                ws.close()
             except Exception:
                 pass
 
@@ -80,7 +95,7 @@ class TradingViewQuotes:
         delay = 1
         while not self._stop.is_set():
             self.on_status("connecting")
-            self._ws = websocket.WebSocketApp(
+            ws = websocket.WebSocketApp(
                 WS_URL,
                 header=HEADERS,
                 on_open=self._on_open,
@@ -88,13 +103,17 @@ class TradingViewQuotes:
                 on_error=lambda ws, e: self.on_status(f"error: {e}"),
                 on_close=lambda ws, *a: self.on_status("disconnected"),
             )
+            self._ws = ws
+            if self._stop.is_set():  # stop() ran while we were creating the socket
+                break
             started = time.time()
-            self._ws.run_forever(ping_interval=0)
+            ws.run_forever(ping_interval=0)
             if self._stop.is_set():
                 break
             if time.time() - started > 30:
                 delay = 1  # connection was healthy for a while, reset backoff
-            time.sleep(delay)
+            if self._stop.wait(delay):  # sleep, but wake immediately on stop()
+                break
             delay = min(delay * 2, 30)
 
     def _send(self, ws, func, params):
@@ -119,39 +138,72 @@ class TradingViewQuotes:
         self.on_status("live")
 
     def _on_message(self, ws, raw):
+        if not isinstance(raw, str):
+            return
         for payload in _split(raw):
             if payload.startswith("~h~"):  # heartbeat: echo it back
                 ws.send(_frame(payload))
                 continue
             try:
                 msg = json.loads(payload)
-            except ValueError:
-                continue
-            if not isinstance(msg, dict):
-                continue
-            if msg.get("m") in ("timescale_update", "du"):
-                self._handle_bars(msg["p"])
-                continue
-            if msg.get("m") != "qsd":
-                continue
-            body = msg["p"][1]
-            if body.get("s") != "ok":
-                self.on_quote(body.get("n"), {"error": True})
-                continue
-            self.on_quote(body["n"], body.get("v", {}))
+                if isinstance(msg, dict):
+                    self._dispatch(msg)
+            except Exception:  # malformed / unexpected server data must not kill the stream
+                log.debug("ignored message: %.200s", payload, exc_info=True)
 
+    def _dispatch(self, msg):
+        kind, params = msg.get("m"), msg.get("p")
+        if not isinstance(params, list) or not params:
+            return
+        if kind in ("timescale_update", "du"):
+            self._handle_bars(params)
+        elif kind in ("symbol_error", "series_error"):
+            chart = self._charts.get(params[0])
+            if chart:
+                self.on_bars(chart[0], [])
+        elif kind == "qsd" and len(params) > 1 and isinstance(params[1], dict):
+            body = params[1]
+            name = body.get("n")
+            if not isinstance(name, str):
+                return
+            if body.get("s") != "ok":
+                self.on_quote(name, {"error": True})
+                return
+            values = body.get("v")
+            if not isinstance(values, dict):
+                return
+            clean = {}
+            for k, v in values.items():
+                if k in ("lp", "ch", "chp"):
+                    v = _num(v)
+                    if v is None:
+                        continue
+                elif not isinstance(v, str):
+                    continue
+                clean[k] = v
+            if clean:
+                self.on_quote(name, clean)
 
     def _handle_bars(self, params):
         chart = self._charts.get(params[0])
-        if not chart:
+        if not chart or len(params) < 2 or not isinstance(params[1], dict):
             return
         sym, bars = chart
-        series = params[1].get("sds_1") if isinstance(params[1], dict) else None
-        if not series or not series.get("s"):
+        series = params[1].get("sds_1")
+        changed = False
+        if not isinstance(series, dict) or not isinstance(series.get("s"), list):
             return
         for bar in series["s"]:
-            t, _o, _h, _l, c = bar["v"][:5]
+            v = bar.get("v") if isinstance(bar, dict) else None
+            if not isinstance(v, list) or len(v) < 5:
+                continue
+            t, c = _num(v[0]), _num(v[4])
+            if t is None or c is None:
+                continue
             bars[t] = c
+            changed = True
+        if not changed:
+            return
         if len(bars) > self.n_bars + 50:  # drop old bars as new ones arrive
             for t in sorted(bars)[:len(bars) - self.n_bars]:
                 del bars[t]

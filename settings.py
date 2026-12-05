@@ -1,5 +1,7 @@
 """Settings window: search TradingView symbols and choose which ones the overlay shows."""
 import json
+import queue
+import re
 import threading
 import tkinter as tk
 import urllib.parse
@@ -15,6 +17,8 @@ TYPES = {"all": "", "stock": "stock", "crypto": "crypto", "forex": "forex",
 TIMEFRAMES = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60",
               "4h": "240", "1D": "D", "1W": "W"}
 COLUMNS = ("price", "change", "signal")
+# Letters, digits and the punctuation TradingView tickers use (e.g. NYMEX:CL1!, NYSE:BRK.B)
+SYMBOL_RE = re.compile(r"^(?:[A-Z0-9_]{1,20}:)?[A-Z0-9_.!&/-]{1,40}$")
 EXCHANGE_HINTS = ["", "SET", "TFEX", "NASDAQ", "NYSE", "AMEX", "BINANCE", "OANDA", "FX_IDC", "TVC", "HKEX", "TSE"]
 
 
@@ -28,11 +32,16 @@ def search_symbols(text, search_type="", exchange=""):
         headers={"Origin": "https://www.tradingview.com", "User-Agent": "Mozilla/5.0"},
     )
     with urllib.request.urlopen(req, timeout=10) as r:
-        data = json.load(r)
+        data = json.loads(r.read(2_000_000))  # cap the response size
     out = []
-    for s in data.get("symbols", []):
+    symbols = data.get("symbols", []) if isinstance(data, dict) else []
+    for s in symbols if isinstance(symbols, list) else []:
+        if not isinstance(s, dict) or not isinstance(s.get("symbol"), str):
+            continue
         exch = s.get("prefix") or s.get("exchange") or ""
         ticker = f"{exch}:{s['symbol']}" if exch else s["symbol"]
+        if not SYMBOL_RE.match(ticker.upper()):
+            continue
         out.append({
             "ticker": ticker,
             "symbol": s["symbol"],
@@ -55,10 +64,13 @@ class SettingsWindow(tk.Toplevel):
         self._search_job = None
         self._search_seq = 0
         self._results = []
+        self._results_q = queue.Queue()  # worker threads -> UI thread (Tk isn't thread-safe)
+        self._poll_job = None
 
         self._build()
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.search_entry.focus_set()
+        self._poll_results()
 
     # ---- layout ---------------------------------------------------------
     def _build(self):
@@ -202,6 +214,8 @@ class SettingsWindow(tk.Toplevel):
         self._search_job = self.after(350, self._search_now)
 
     def _search_now(self):
+        if self._search_job:  # Enter / filter change: drop the pending typing-delay search
+            self.after_cancel(self._search_job)
         self._search_job = None
         text = self.search_var.get().strip()
         if not text:
@@ -217,12 +231,35 @@ class SettingsWindow(tk.Toplevel):
                 res, err = search_symbols(text, stype, exch), None
             except Exception as e:  # network errors etc.
                 res, err = [], e
-            self.after(0, lambda: self._show_results(seq, res, err))
+            self._results_q.put((seq, res, err))  # never touch Tk from this thread
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _poll_results(self):
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        try:
+            while True:
+                self._show_results(*self._results_q.get_nowait())
+        except queue.Empty:
+            pass
+        self._poll_job = self.after(100, self._poll_results)
+
+    def destroy(self):
+        for job in (self._poll_job, self._search_job):
+            if job:
+                try:
+                    self.after_cancel(job)
+                except (tk.TclError, ValueError):
+                    pass
+        self._poll_job = self._search_job = None
+        super().destroy()
+
     def _show_results(self, seq, results, err):
-        if seq != self._search_seq or not self.winfo_exists():
+        if seq != self._search_seq:
             return  # an older search finished after a newer one
         self.tree.delete(*self.tree.get_children())
         self._results = results
@@ -239,17 +276,21 @@ class SettingsWindow(tk.Toplevel):
 
     def _add(self, ticker):
         ticker = ticker.strip().upper()
-        if ticker and ticker not in self._current():
+        if not SYMBOL_RE.match(ticker):
+            self.bell()
+            return False
+        if ticker not in self._current():
             self.listbox.insert("end", ticker)
             self.listbox.see("end")
+        return True
 
     def _add_selected(self):
         for iid in self.tree.selection():
             self._add(self._results[int(iid)]["ticker"])
 
     def _add_manual(self):
-        self._add(self.manual_var.get())
-        self.manual_var.set("")
+        if self._add(self.manual_var.get()):
+            self.manual_var.set("")
 
     def _remove(self):
         for i in reversed(self.listbox.curselection()):

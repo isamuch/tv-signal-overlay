@@ -94,6 +94,14 @@ pyinstaller --onefile --windowed --name TVSignalOverlay overlay.py
 
 The output is `dist\TVSignalOverlay.exe`.
 
+## Running tests
+
+```powershell
+python -m unittest discover -s tests -t .
+```
+
+The tests use only the standard library. The GUI tests open real Tk windows with a fake data feed, so no network access is needed.
+
 ## Project structure
 
 | File | Purpose |
