@@ -1,20 +1,26 @@
 {
+  "symbols": [
+    "BINANCE:BTCUSDT",
+    "OANDA:XAUUSD",
+    "TVC:USOIL",
+    "FX_IDC:USDTHB"
+  ],
+  "opacity": 0.85,
+  "font_size": 11,
+  "position": [
+    12,
+    868
+  ],
+  "language": "en",
   "timeframe": "D",
   "ema_fast": 12,
   "ema_slow": 26,
   "signal_on_close": false,
   "fresh_bars": 3,
   "alert_sound": true,
-  "symbols": [
-    "BINANCE:BTCUSDT",
-    "BINANCE:ETHUSDT",
-    "OANDA:XAUUSD",
-    "FX_IDC:USDTHB"
-  ],
-  "opacity": 0.85,
-  "font_size": 11,
-  "position": [
-    6,
-    676
-  ]
+  "columns": {
+    "price": true,
+    "change": true,
+    "signal": true
+  }
 }

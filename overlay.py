@@ -379,9 +379,13 @@ class Overlay:
         self.apply_config(cfg)
 
     def quit(self):
-        self.cfg["position"] = [self.root.winfo_x(), self.root.winfo_y()]
+        # Only persist what the overlay itself changes (position, wheel opacity). Re-read the
+        # file first so edits made elsewhere while we were running are not overwritten.
         try:
-            save_config(self.cfg)
+            cfg = load_config()
+            cfg["position"] = [self.root.winfo_x(), self.root.winfo_y()]
+            cfg["opacity"] = self.cfg.get("opacity", cfg["opacity"])
+            save_config(cfg)
         except OSError:
             pass
         self.client.stop()
