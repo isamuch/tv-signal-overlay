@@ -1,7 +1,9 @@
 """System tray icon (next to the clock).
 
 The icon is green with an up arrow when most signals are BUY, red with a down arrow when
-most are SELL, and grey otherwise (mixed, no data yet, or offline). Hovering shows every
+most are SELL, and grey otherwise (mixed, no data yet, or offline). It can instead show a
+short number (daily % change or price) for one chosen symbol, coloured by that symbol's
+signal; the number is drawn separately for each tray icon size so it stays sharp. Hovering shows every
 symbol's price and signal; the right-click menu shows/hides the overlay, opens settings
 and exits. Left-click toggles the overlay.
 
@@ -11,16 +13,40 @@ overlay hands them over to the Tk thread through a queue. The menu is rebuilt on
 thread each time it is opened, so its labels and check mark are always current and the Tk
 thread never touches it.
 """
+import ctypes
+import functools
+import os
+import tempfile
 import threading
 
 try:
     import pystray
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFont
 except ImportError:  # optional dependency; the overlay works without a tray icon
     pystray = None
 
 WM_RBUTTONUP = 0x0205
 STOP_TIMEOUT = 2.0  # seconds to wait for the icon to be removed on exit
+
+ICON_SIZES = (16, 20, 24, 28, 32, 40, 48, 64)  # tray sizes at 100%-400% display scaling
+FONTS = ("seguisb.ttf", "segoeuib.ttf", "arialbd.ttf")  # Segoe UI Semibold, fallbacks
+SM_CXSMICON = 49
+
+
+def tray_icon_size():
+    """Pixel size of a tray icon right now. This process is not DPI-aware, so plain
+    GetSystemMetrics would say 16 even at 150% scaling; ask at the taskbar's real DPI."""
+    u32 = ctypes.windll.user32
+    try:
+        u32.FindWindowW.restype = ctypes.c_void_p
+        u32.GetDpiForWindow.argtypes = (ctypes.c_void_p,)
+        hwnd = u32.FindWindowW("Shell_TrayWnd", None)
+        dpi = u32.GetDpiForWindow(hwnd) if hwnd else 0
+        if dpi:
+            return u32.GetSystemMetricsForDpi(SM_CXSMICON, dpi) or round(16 * dpi / 96)
+    except (AttributeError, OSError):  # older Windows without these APIs
+        pass
+    return u32.GetSystemMetrics(SM_CXSMICON) or 16
 
 COLORS = {"buy": (38, 166, 154), "sell": (239, 83, 80), "neutral": (123, 132, 148)}
 TIP_MAX = 127  # Windows limit for a tray tooltip (szTip is 128 chars with the terminator)
@@ -36,12 +62,43 @@ if pystray is not None:
             with self._tv_lock:
                 return fn(*args)
 
-        # Explorer restart / display change re-add the icon on the tray thread
+        # Explorer restart / display change re-add the icon on the tray thread. The scaling
+        # may have changed too: drop the cached handle so the matching frame is loaded.
         def _on_taskbarcreated(self, wparam, lparam):
-            return self._locked(super()._on_taskbarcreated, wparam, lparam)
+            return self._locked(self._reload_then, super()._on_taskbarcreated, wparam, lparam)
 
         def _on_display_change(self, wparam, lparam):
-            return self._locked(super()._on_display_change, wparam, lparam)
+            return self._locked(self._reload_then, super()._on_display_change, wparam, lparam)
+
+        def _reload_then(self, handler, wparam, lparam):
+            if self._tv_frames:
+                self._release_icon()
+                self._assert_icon_handle()
+            return handler(wparam, lparam)
+
+        _tv_frames = None  # {size: image} drawn for each tray size (number icons)
+
+        def _assert_icon_handle(self):
+            """Load the frame made for the current tray size instead of letting Windows
+            shrink a large one, which blurs small text."""
+            if self._icon_handle or not self._tv_frames:
+                return super()._assert_icon_handle()
+            from pystray._util import win32
+            size = tray_icon_size()
+            frames = self._tv_frames
+            base = frames[max(frames)]
+            fd, path = tempfile.mkstemp(suffix=".ico")
+            os.close(fd)
+            try:
+                base.save(path, "ICO", sizes=[(s, s) for s in sorted(frames)],
+                          append_images=[frames[s] for s in sorted(frames) if s != max(frames)])
+                self._icon_handle = win32.LoadImage(None, path, win32.IMAGE_ICON, size, size,
+                                                    win32.LR_LOADFROMFILE)
+            finally:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
 
         def _on_notify(self, wparam, lparam):
             if lparam == WM_RBUTTONUP:  # rebuild the menu on the tray thread right before showing it
@@ -73,6 +130,76 @@ def tooltip(lines):
     return text[:TIP_MAX - 1].rstrip() + "…"
 
 
+def short_change(chp):
+    """Daily % change in at most 3 characters: '+2', '-12', '0'."""
+    r = round(chp)
+    if r == 0:
+        return "0"
+    return f"{max(-99, min(99, r)):+d}"
+
+
+def short_price(v):
+    """Price in at most 4 characters (plus a minus sign if negative): '8.1', '81', '999',
+    '3.7K', '46K', '1.2M', '2.5B', '.12', '<.01', '-37'."""
+    sign, v = ("-" if v < 0 else ""), abs(v)
+    # switch unit where rounding would reach 1000, so "1000" / "1000K" never appear
+    for limit, div, suffix in ((999_500_000, 1e9, "B"), (999_500, 1e6, "M"), (999.5, 1e3, "K")):
+        if v >= limit:
+            n = v / div
+            return sign + (f"{n:.1f}{suffix}" if n < 9.95 else f"{min(round(n), 999)}{suffix}")
+    if v == 0:
+        return "0"
+    if v < 0.0095:  # e.g. meme coins: too small for 4 characters
+        return sign + "<.01"
+    if v < 0.995:
+        return sign + f"{v:.2f}"[1:]  # ".12"
+    return sign + (f"{v:.1f}" if v < 9.95 else str(round(v)))
+
+
+@functools.lru_cache(maxsize=64)
+def _font(size):
+    for name in FONTS:
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _fit_font(d, text, box_w, box_h, start):
+    """Largest font (cached) whose text fits the box: one measurement gives a close guess,
+    then a few small steps correct it."""
+    fs = start
+    font = _font(fs)
+    l, t, r, b = d.textbbox((0, 0), text, font=font)
+    if r > l and b > t:
+        fs = max(6, int(fs * min(box_w / (r - l), box_h / (b - t))))
+    for _ in range(12):
+        font = _font(fs)
+        l, t, r, b = d.textbbox((0, 0), text, font=font)
+        if (r - l <= box_w and b - t <= box_h) or fs <= 6:
+            return font, (l, t, r, b)
+        fs -= 1
+    return font, (l, t, r, b)
+
+
+def make_number_image(state, text, size):
+    """`text` in white on the state colour, fitted to a size x size icon. Drawn 4x larger and
+    scaled down, which keeps the strokes full at 16 px."""
+    big = size * 4
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, big - 1, big - 1), radius=big // 6, fill=COLORS[state] + (255,))
+    font, (l, t, r, b) = _fit_font(d, text, big * 0.94, big * 0.8, big)
+    d.text(((big - (r - l)) / 2 - l, (big - (b - t)) / 2 - t), text, font=font, fill=(255, 255, 255, 255))
+    return img.resize((size, size), Image.LANCZOS)
+
+
+@functools.lru_cache(maxsize=128)  # few (colour, text) pairs come up again and again
+def number_frames(state, text):
+    return {s: make_number_image(state, text, s) for s in ICON_SIZES}
+
+
 def make_image(state, size=64):
     """Rounded square in the state colour with a white up/down arrow (or a bar if neutral)."""
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -100,8 +227,8 @@ class TrayIcon:
         self._stopping = False
         self._lock = threading.Lock()
         self._ready = False         # icon added to the notification area
-        self._want = (None, None)   # latest (state, tooltip) asked for
-        self._shown = (None, None)  # (state, tooltip) currently displayed
+        self._want = (None, None, None)   # latest (state, tooltip, number) asked for
+        self._shown = (None, None, None)  # (state, tooltip, number) currently displayed
 
     def start(self):
         item = pystray.MenuItem
@@ -127,12 +254,12 @@ class TrayIcon:
             self._ready = True
             self._apply()
 
-    def update(self, state, tip):
-        """Change the icon / tooltip; does nothing if they are unchanged. Updates asked for
-        before the icon is shown are applied when it appears, so none is lost to the race
-        with the setup thread."""
+    def update(self, state, tip, number=None):
+        """Change the icon / tooltip; does nothing if they are unchanged. `number`: short text
+        to draw instead of the arrow, or None. Updates asked for before the icon is shown are
+        applied when it appears, so none is lost to the race with the setup thread."""
         with self._lock:
-            self._want = (state, tip)
+            self._want = (state, tip, number)
             if self._ready:
                 self._apply()
 
@@ -140,16 +267,22 @@ class TrayIcon:
         icon = self._icon
         if icon is None:
             return
-        state, tip = self._want
-        state_was, tip_was = self._shown
+        state, tip, number = self._want
+        state_was, tip_was, number_was = self._shown
         try:
-            if state is not None and state != state_was:
-                icon.icon = make_image(state)
+            if state is not None and (state, number) != (state_was, number_was):
+                if number:
+                    frames = number_frames(state, number)
+                    icon._tv_frames = frames
+                    icon.icon = frames[max(frames)]
+                else:
+                    icon._tv_frames = None
+                    icon.icon = make_image(state)
             if tip is not None and tip != tip_was:
                 icon.title = tip
         except Exception:  # e.g. Explorer restarting; the next update retries
             return
-        self._shown = (state, tip)
+        self._shown = (state, tip, number)
 
     def alive(self):
         """False if the tray thread died (e.g. the icon could not be created)."""

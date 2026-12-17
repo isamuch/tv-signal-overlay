@@ -74,6 +74,12 @@ class SanitizeTests(unittest.TestCase):
             self.assertEqual(cfg[k], d[k], k)
         self.assertTrue(cfg["columns"]["price"])
 
+    def test_tray_number_options(self):
+        cfg = overlay.sanitize_config({"tray_symbol": " SET:PTT ", "tray_value": "price"})
+        self.assertEqual((cfg["tray_symbol"], cfg["tray_value"]), ("SET:PTT", "price"))
+        cfg = overlay.sanitize_config({"tray_symbol": 5, "tray_value": "volume"})
+        self.assertEqual((cfg["tray_symbol"], cfg["tray_value"]), ("", "change"))
+
     def test_tray_flags(self):
         cfg = overlay.sanitize_config({"tray_icon": False, "show_overlay": False})
         self.assertEqual((cfg["tray_icon"], cfg["show_overlay"]), (False, False))
@@ -146,16 +152,18 @@ class FakeTray:
         self.started = self.stopped = False
         self.updates = []
         self.notes = []
-        self._shown = (None, None)
+        self.numbers = []
+        self._shown = (None, None, None)
         self.dead = False
         FakeTray.instances.append(self)
 
     def start(self):
         self.started = True
 
-    def update(self, state, tip):
+    def update(self, state, tip, number=None):
         self.updates.append((state, tip))
-        self._shown = (state, tip)
+        self.numbers.append(number)
+        self._shown = (state, tip, number)
 
     def alive(self):
         return not self.dead

@@ -59,8 +59,8 @@ class SettingsWindow(tk.Toplevel):
         super().__init__(master)
         self.title(t("settings.title"))
         self.attributes("-topmost", True)
-        self.geometry("920x680")
-        self.minsize(840, 520)  # the "General" row needs ~800 px in Thai
+        self.geometry("920x730")
+        self.minsize(840, 570)  # the "General" row needs ~800 px in Thai
         self.cfg = dict(cfg)
         self.on_save = on_save
         self._search_job = None
@@ -207,10 +207,31 @@ class SettingsWindow(tk.Toplevel):
         ttk.Combobox(bottom, textvariable=self.lang_var, values=list(LANGUAGES.values()),
                      state="readonly", width=8).pack(side="left", padx=(4, 16))
         self.startup_var = tk.BooleanVar(value=startup.is_enabled())
-        ttk.Checkbutton(bottom, text=t("settings.startup"), variable=self.startup_var).pack(side="left", padx=(0, 16))
+        ttk.Checkbutton(bottom, text=t("settings.startup"), variable=self.startup_var).pack(side="left")
+
+        # -- tray icon
+        trayf = ttk.LabelFrame(self, text=t("settings.tray_frame"))
+        sections.append((trayf, (0, 6)))
+        row = ttk.Frame(trayf)
+        row.pack(fill="x", padx=6, pady=6)
+        state = "normal" if tray.available() else "disabled"
         self.tray_var = tk.BooleanVar(value=self.cfg.get("tray_icon", True))
-        ttk.Checkbutton(bottom, text=t("settings.tray"), variable=self.tray_var,
-                        state=("normal" if tray.available() else "disabled")).pack(side="left")
+        ttk.Checkbutton(row, text=t("settings.tray"), variable=self.tray_var,
+                        state=state).pack(side="left", padx=(0, 16))
+        ttk.Label(row, text=t("settings.tray_number")).pack(side="left")
+        self.tray_sym_var = tk.StringVar(value=self.cfg.get("tray_symbol") or t("settings.tray_none"))
+        self.tray_sym_box = ttk.Combobox(row, textvariable=self.tray_sym_var, width=22,
+                                         state="readonly" if tray.available() else "disabled",
+                                         postcommand=self._refresh_tray_symbols)
+        self.tray_sym_box.pack(side="left", padx=(4, 16))
+        self._refresh_tray_symbols()
+        ttk.Label(row, text=t("settings.tray_value")).pack(side="left")
+        self.tray_values = {t("settings.tray_value.change"): "change", t("settings.tray_value.price"): "price"}
+        shown = next((k for k, v in self.tray_values.items() if v == self.cfg.get("tray_value")),
+                     t("settings.tray_value.change"))
+        self.tray_val_var = tk.StringVar(value=shown)
+        ttk.Combobox(row, textvariable=self.tray_val_var, values=list(self.tray_values), width=14,
+                     state="readonly" if tray.available() else "disabled").pack(side="left", padx=4)
 
         buttons = ttk.Frame(self)
         sections.append((buttons, (0, 8)))
@@ -330,6 +351,15 @@ class SettingsWindow(tk.Toplevel):
             self.listbox.selection_set(i)
 
     # ---- save -----------------------------------------------------------
+    # ---- tray number ----------------------------------------------------
+    def _refresh_tray_symbols(self):
+        """Offer the symbols currently in the list (it may have changed in this window)."""
+        self.tray_sym_box["values"] = [t("settings.tray_none")] + self._current()
+
+    def _tray_symbol_choice(self, symbols):
+        sym = self.tray_sym_var.get()
+        return sym if sym in symbols else ""  # "None" or a symbol that was removed
+
     def _save(self):
         symbols = self._current()
         if not symbols:
@@ -356,6 +386,8 @@ class SettingsWindow(tk.Toplevel):
             "opacity": round(float(self.alpha_var.get()), 2),
             "language": next((k for k, v in LANGUAGES.items() if v == self.lang_var.get()), "en"),
             "tray_icon": bool(self.tray_var.get()),
+            "tray_symbol": self._tray_symbol_choice(symbols),
+            "tray_value": self.tray_values.get(self.tray_val_var.get(), "change"),
         })
         want = bool(self.startup_var.get())
         if want != startup.is_enabled():

@@ -144,6 +144,21 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(cfg["symbols"], ["A:X", "B:Y", "C:Z"])
         self.assertTrue(cfg["tray_icon"])
 
+    def test_tray_number_choice_saved(self):
+        self.w._refresh_tray_symbols()
+        self.assertEqual(list(self.w.tray_sym_box["values"]), ["None (signal arrow)", "A:X", "B:Y", "C:Z"])
+        self.w.tray_sym_var.set("B:Y")
+        self.w.tray_val_var.set("Price")
+        self.w._save()
+        self.assertEqual((self.saved[0]["tray_symbol"], self.saved[0]["tray_value"]), ("B:Y", "price"))
+
+    def test_tray_number_symbol_removed_in_same_window(self):
+        self.w.tray_sym_var.set("C:Z")
+        self.select(2)
+        self.w._remove()
+        self.w._save()
+        self.assertEqual(self.saved[0]["tray_symbol"], "")  # back to the arrow
+
     def test_tray_option_saved(self):
         self.w.tray_var.set(False)
         self.w._save()

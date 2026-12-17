@@ -61,6 +61,8 @@ DEFAULTS = {
     "alert_sound": True,      # beep when a new cross happens while running
     "tray_icon": True,        # icon next to the clock: signal colour + prices on hover
     "show_overlay": True,     # False = start hidden (only with the tray icon on)
+    "tray_symbol": "",        # symbol whose number the tray icon shows; "" = signal arrow
+    "tray_value": "change",   # number on the tray icon: "change" (daily %) or "price"
     "columns": {              # show / hide overlay columns (symbol name is always shown)
         "price": True,
         "change": True,
@@ -68,6 +70,7 @@ DEFAULTS = {
     },
 }
 COLUMN_KEYS = ("price", "change", "signal")
+TRAY_VALUES = ("change", "price")
 TF_LABEL = {"D": "1D", "W": "1W", "M": "1M"}
 TIMEFRAMES = {"1", "3", "5", "15", "30", "45", "60", "120", "180", "240", "D", "W", "M"}
 MAX_SYMBOLS = 50
@@ -119,6 +122,11 @@ def sanitize_config(raw):
     for key in ("signal_on_close", "alert_sound", "tray_icon", "show_overlay"):
         if isinstance(raw.get(key), bool):
             cfg[key] = raw[key]
+    sym = raw.get("tray_symbol")
+    if isinstance(sym, str) and len(sym.strip()) <= 64:
+        cfg["tray_symbol"] = sym.strip()
+    if raw.get("tray_value") in TRAY_VALUES:
+        cfg["tray_value"] = raw["tray_value"]
     if _int_in(raw.get("fresh_bars"), 0, 1000):
         cfg["fresh_bars"] = raw["fresh_bars"]
     cols = raw.get("columns")
@@ -412,8 +420,9 @@ class Overlay:
                 self.tray = None  # the icon failed: never leave a hidden overlay unreachable
                 self.show()
             if self._tray_dirty and self.tray is not None:
-                state_changed = self.tray_state() != self.tray._shown[0]
-                if state_changed or time.monotonic() - self._tray_sent >= TRAY_TIP_INTERVAL:
+                # icon colour / number changes go out at once; tooltip text is throttled
+                icon_changed = self._tray_icon_key() != (self.tray._shown[0], self.tray._shown[2])
+                if icon_changed or time.monotonic() - self._tray_sent >= TRAY_TIP_INTERVAL:
                     self._tray_dirty = False
                     self._update_tray()
             if self.instance is not None and self.instance.show_requested():
@@ -528,13 +537,38 @@ class Overlay:
         return tray.tooltip(lines)
 
     def tray_state(self):
+        live = self._status == "live"
+        sym = self._tray_symbol()
+        if sym:  # number mode: colour by that symbol's own signal
+            return tray.summarize([self.sig_state[sym]] if sym in self.sig_state else [], live=live)
         sides = [self.sig_state[s] for s in self.cfg["symbols"] if s in self.sig_state]
-        return tray.summarize(sides, live=self._status == "live")
+        return tray.summarize(sides, live=live)
+
+    def _tray_symbol(self):
+        """The symbol chosen for the tray number, if it is still in the list."""
+        sym = self.cfg["tray_symbol"]
+        return sym if sym in self.cfg["symbols"] else ""
+
+    def tray_number(self):
+        """Short text for the tray icon, or None for the signal arrow (also while the chosen
+        symbol has no data yet)."""
+        sym = self._tray_symbol()
+        if not sym:
+            return None
+        data = self.last.get(sym, {})
+        key = "chp" if self.cfg["tray_value"] == "change" else "lp"
+        v = data.get(key)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+            return None
+        return tray.short_change(v) if key == "chp" else tray.short_price(v)
+
+    def _tray_icon_key(self):
+        return (self.tray_state(), self.tray_number())
 
     def _update_tray(self):
         if self.tray is not None:
             self._tray_sent = time.monotonic()
-            self.tray.update(self.tray_state(), self.tray_text())
+            self.tray.update(self.tray_state(), self.tray_text(), self.tray_number())
 
     def hide(self, hint=False):
         """Hide to the tray. `hint`: tell the user once where the app went (on Windows 11 a

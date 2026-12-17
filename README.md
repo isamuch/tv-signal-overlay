@@ -12,7 +12,7 @@ A small always-on-top overlay for Windows that streams live prices from TradingV
 - EMA crossover signal: **▲ BUY** while EMA12 is above EMA26, **▼ SELL** while it is below. Calculated from close prices on the daily (1D) timeframe by default.
 - Hover over BUY/SELL to see the date the signal started and that bar's close.
 - A fresh signal (the first 3 bars after a cross) gets a solid background, and a sound plays when a cross happens while the app is running.
-- **Tray icon** next to the clock: green ▲ when most signals are BUY, red ▼ when most are SELL, grey when mixed or offline. Hover it to see every price, click it to show/hide the overlay.
+- **Tray icon** next to the clock: green ▲ when most signals are BUY, red ▼ when most are SELL, grey when mixed or offline. Hover it to see every price, click it to show/hide the overlay. It can show a number instead — the daily % change or price of a symbol you pick.
 - **Start with Windows** (optional): open the overlay automatically when you sign in.
 - Settings window: search and pick symbols from any TradingView market (stocks, crypto, forex, commodities, indices…), change the timeframe and EMA periods, and show/hide columns.
 - Default symbols: Bitcoin (`BINANCE:BTCUSDT`), Gold (`OANDA:XAUUSD`), WTI crude oil (`TVC:USOIL`), `FX_IDC:USDTHB`.
@@ -71,6 +71,8 @@ The icon sits in the notification area next to the clock. On Windows 11, new ico
 
 Choose **Hide to tray** from the overlay's right-click menu (or click the tray icon) to run with only the icon; the app remembers this for the next start. Only one copy runs at a time: launching the app again while it is hidden brings the overlay back instead of opening a second copy. Untick **Show tray icon** in the settings window to turn the icon off — the overlay is then always shown.
 
+**Number on icon** (settings → Tray icon) shows a short number for one symbol instead of the arrow: its daily **% change** rounded to a whole number (`+2`, `-1`) or its **price** shortened to fit (`34`, `3.7K`, `46K`). The colour then follows that symbol's own BUY/SELL signal. At 100% display scaling the icon is 16×16 px, so two or three characters is all that stays readable; hover for the full prices.
+
 ## Configuration (`config.json`)
 
 Edit it from the settings window, or edit the file directly and choose **Reload config.json** from the right-click menu.
@@ -86,6 +88,8 @@ Edit it from the settings window, or edit the file directly and choose **Reload 
   "alert_sound": true,
   "tray_icon": true,
   "show_overlay": true,
+  "tray_symbol": "",
+  "tray_value": "change",
   "columns": { "price": true, "change": true, "signal": true },
   "opacity": 0.85,
   "font_size": 11,
@@ -103,6 +107,8 @@ Edit it from the settings window, or edit the file directly and choose **Reload 
 | `alert_sound` | Play a sound when a cross happens |
 | `tray_icon` | Show the icon next to the clock |
 | `show_overlay` | `false` = start hidden, with only the tray icon (ignored when `tray_icon` is `false`) |
+| `tray_symbol` | Symbol whose number the tray icon shows, e.g. `BINANCE:BTCUSDT`; `""` = signal arrow |
+| `tray_value` | Number on the tray icon: `change` (daily %, rounded) or `price` (shortened) |
 | `columns` | Show/hide the price, % change and signal columns |
 | `language` | UI language: `en` (English, default) or `th` (Thai) |
 
