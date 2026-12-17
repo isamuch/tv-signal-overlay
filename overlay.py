@@ -4,7 +4,9 @@ Controls:
   - Left-drag anywhere to move the window (position is saved on exit)
   - Double-click: open settings (choose symbols, font size, opacity)
   - Mouse wheel: change opacity
-  - Right-click: menu (reload / open config.json, exit)
+  - Right-click: menu (reload / open config.json, hide to tray, exit)
+  - Tray icon (next to the clock): green/red/grey by signal, hover for prices,
+    left-click shows/hides the overlay, right-click for the menu
 
 Signal column: EMA fast/slow crossover (default EMA12/26) on the timeframe set
 in config.json / settings. "▲ BUY" while EMA12 > EMA26, "▼ SELL" while below;
@@ -15,13 +17,16 @@ import json
 import os
 import queue
 import sys
+import time
 import tkinter as tk
 import winsound
 from datetime import datetime
 
 from i18n import STRINGS, set_language, t
 from settings import SettingsWindow
+import single_instance
 import startup
+import tray
 from signals import ema_cross_signal
 from tv_client import TradingViewQuotes
 
@@ -54,6 +59,8 @@ DEFAULTS = {
     "signal_on_close": False, # True = skip the still-forming candle (today's daily bar)
     "fresh_bars": 3,          # highlight the signal for this many bars after a cross
     "alert_sound": True,      # beep when a new cross happens while running
+    "tray_icon": True,        # icon next to the clock: signal colour + prices on hover
+    "show_overlay": True,     # False = start hidden (only with the tray icon on)
     "columns": {              # show / hide overlay columns (symbol name is always shown)
         "price": True,
         "change": True,
@@ -64,6 +71,7 @@ COLUMN_KEYS = ("price", "change", "signal")
 TF_LABEL = {"D": "1D", "W": "1W", "M": "1M"}
 TIMEFRAMES = {"1", "3", "5", "15", "30", "45", "60", "120", "180", "240", "D", "W", "M"}
 MAX_SYMBOLS = 50
+TRAY_TIP_INTERVAL = 1.0  # seconds; the tray tooltip is a call into Explorer, don't flood it
 
 
 def tf_label(tf):
@@ -108,7 +116,7 @@ def sanitize_config(raw):
     fast, slow = raw.get("ema_fast"), raw.get("ema_slow")
     if _int_in(fast, 1, 500) and _int_in(slow, 2, 1000) and fast < slow:
         cfg["ema_fast"], cfg["ema_slow"] = fast, slow
-    for key in ("signal_on_close", "alert_sound"):
+    for key in ("signal_on_close", "alert_sound", "tray_icon", "show_overlay"):
         if isinstance(raw.get(key), bool):
             cfg[key] = raw[key]
     if _int_in(raw.get("fresh_bars"), 0, 1000):
@@ -214,7 +222,8 @@ class Tooltip:
 
 
 class Overlay:
-    def __init__(self):
+    def __init__(self, instance=None):
+        self.instance = instance  # single_instance.Instance: another launch asks us to show
         self.cfg = load_config()
         set_language(self.cfg["language"])
         startup.sync()  # keep "Start with Windows" pointing at this copy if the .exe moved
@@ -226,6 +235,13 @@ class Overlay:
         self.q = queue.Queue()
         self.rows = {}
         self.last = {}
+        self.tray = None
+        self._status = "connecting"
+        self._visible = True
+        self._tray_dirty = False
+        self._closed = False
+        self._hint_shown = False
+        self._tray_sent = 0.0
 
         self.root = tk.Tk()
         self.root.title("TV Signal Overlay")
@@ -257,6 +273,9 @@ class Overlay:
 
         self.client = None
         self._start_client()
+        self._sync_tray()
+        if self.tray is not None and not self.cfg["show_overlay"]:
+            self.hide()
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
         self._drain_job = self.root.after(50, self._drain)
 
@@ -334,6 +353,8 @@ class Overlay:
         m.add_command(label=t("menu.reload"), command=self.reload)
         m.add_command(label=t("menu.open_config"), command=self._open_config)
         m.add_separator()
+        if self.tray is not None:
+            m.add_command(label=t("menu.hide"), command=lambda: self.hide(hint=True))
         m.add_command(label=t("menu.exit"), command=self.quit)
         m.tk_popup(e.x_root, e.y_root)
 
@@ -364,12 +385,18 @@ class Overlay:
     def _drain(self):
         try:
             for _ in range(500):  # bounded, so a flood of messages can't freeze the UI
+                if self._closed:  # a tray "Exit" just destroyed the window: drop the rest
+                    return
                 try:
                     gen, kind, a, b = self.q.get_nowait()
                 except queue.Empty:
                     break
+                if gen is None:  # command from the tray thread
+                    self._tray_command(kind)
+                    continue
                 if gen != self._gen:
                     continue
+                self._tray_dirty = True
                 try:
                     if kind == "quote":
                         self._apply(a, b)
@@ -379,10 +406,24 @@ class Overlay:
                         self._set_status(a)
                 except Exception:  # one bad update must never stop all future updates
                     pass
+            if self._closed:
+                return
+            if self.tray is not None and not self.tray.alive():
+                self.tray = None  # the icon failed: never leave a hidden overlay unreachable
+                self.show()
+            if self._tray_dirty and self.tray is not None:
+                state_changed = self.tray_state() != self.tray._shown[0]
+                if state_changed or time.monotonic() - self._tray_sent >= TRAY_TIP_INTERVAL:
+                    self._tray_dirty = False
+                    self._update_tray()
+            if self.instance is not None and self.instance.show_requested():
+                self.show()  # the .exe was launched again: bring this copy forward
         finally:
-            self._drain_job = self.root.after(50, self._drain)
+            if not self._closed:  # a tray "Exit" above may have destroyed the window
+                self._drain_job = self.root.after(50, self._drain)
 
     def _set_status(self, st):
+        self._status = st
         color = UP if st == "live" else ("#e0b000" if st == "connecting" else DOWN)
         self.status.config(fg=color)
 
@@ -443,6 +484,81 @@ class Overlay:
         if prev and prev != sig["side"] and c["alert_sound"]:
             winsound.MessageBeep(winsound.MB_ICONASTERISK if buy else winsound.MB_ICONHAND)
 
+    # ---- tray icon ------------------------------------------------------
+    def _sync_tray(self):
+        """Start or stop the tray icon to match the config."""
+        want = self.cfg["tray_icon"] and tray.available()
+        if want and self.tray is None:
+            try:
+                self.tray = tray.TrayIcon(
+                    # runs on the tray thread: hand everything to the Tk thread
+                    on_toggle=lambda: self.q.put((None, "toggle", None, None)),
+                    on_settings=lambda: self.q.put((None, "settings", None, None)),
+                    on_exit=lambda: self.q.put((None, "exit", None, None)),
+                    is_visible=lambda: self._visible,
+                    text=t,
+                )
+                self.tray.start()
+            except Exception:  # no tray (e.g. Explorer not running): the overlay still works
+                self.tray = None
+        elif not want and self.tray is not None:
+            self.tray.stop()
+            self.tray = None
+        if self.tray is None and not self._visible:
+            self.show()  # never leave the user with nothing on screen
+        if self.tray is not None:
+            self._update_tray()
+
+    def _tray_command(self, kind):
+        if kind == "toggle":
+            self.hide() if self._visible else self.show()
+        elif kind == "settings":
+            self.open_settings()
+        elif kind == "exit":
+            self.quit()
+
+    def tray_text(self):
+        """Tooltip: one line per symbol with price and signal arrow."""
+        lines = {"live": [], "connecting": [t("tray.connecting")]}.get(self._status, [t("tray.offline")])
+        for sym in self.cfg["symbols"]:
+            name = self.last.get(sym, {}).get("short_name") or sym.split(":")[-1]
+            side = self.sig_state.get(sym)
+            arrow = {"BUY": " ▲", "SELL": " ▼"}.get(side, "")
+            lines.append(f"{name} {fmt_price(self.last.get(sym, {}).get('lp'))}{arrow}")
+        return tray.tooltip(lines)
+
+    def tray_state(self):
+        sides = [self.sig_state[s] for s in self.cfg["symbols"] if s in self.sig_state]
+        return tray.summarize(sides, live=self._status == "live")
+
+    def _update_tray(self):
+        if self.tray is not None:
+            self._tray_sent = time.monotonic()
+            self.tray.update(self.tray_state(), self.tray_text())
+
+    def hide(self, hint=False):
+        """Hide to the tray. `hint`: tell the user once where the app went (on Windows 11 a
+        new tray icon starts out hidden under the ^ arrow)."""
+        if self.tray is None:
+            return
+        self._visible = False
+        for row in self.rows.values():
+            row["tip"].hide()
+        self.root.withdraw()
+        self._persist(show_overlay=False)
+        if hint and not self._hint_shown:
+            self._hint_shown = True
+            self.tray.notify(t("tray.hidden_hint"))
+
+    def show(self):
+        was_hidden = not self._visible
+        self._visible = True
+        self.root.deiconify()
+        self.root.attributes("-topmost", True)
+        self.root.lift()
+        if was_hidden:
+            self._persist(show_overlay=True)
+
     # ---- settings / lifecycle -------------------------------------------
     def open_settings(self):
         if self.settings_win and self.settings_win.winfo_exists():
@@ -450,10 +566,13 @@ class Overlay:
             self.settings_win.focus_force()
             return
         self.settings_win = SettingsWindow(self.root, self.cfg, self._on_settings_saved)
+        self.settings_win.lift()
+        self.settings_win.focus_force()  # opened from the tray, it would otherwise lack focus
 
     def _on_settings_saved(self, new_cfg):
         new_cfg = sanitize_config(new_cfg)
         new_cfg["position"] = [self.root.winfo_x(), self.root.winfo_y()]
+        new_cfg["show_overlay"] = self._visible  # the settings window carries a stale copy
         try:
             save_config(new_cfg)
         except OSError:
@@ -470,30 +589,40 @@ class Overlay:
         self._update_header()
         self._build_rows()
         self._start_client()
+        self._sync_tray()
 
     def reload(self):
         self.apply_config(load_config())
 
-    def quit(self):
-        # Only persist what the overlay itself changes (position, wheel opacity). Re-read the
-        # file first so edits made elsewhere while we were running are not overwritten.
+    def _persist(self, **changes):
+        """Write only `changes` into config.json. Re-reads the file first so edits made
+        elsewhere while we were running are not overwritten."""
         try:
             try:
                 raw = read_config_file()
             except FileNotFoundError:
-                raw = self.cfg
+                raw = dict(self.cfg)
             # A file that exists but isn't valid JSON is left alone so the user's edits survive.
             if isinstance(raw, dict):
-                raw["position"] = [self.root.winfo_x(), self.root.winfo_y()]
-                raw["opacity"] = self.cfg["opacity"]
+                raw.update(changes)
                 save_config(raw)
         except (OSError, ValueError):
             pass
+
+    def quit(self):
+        # Only persist what the overlay itself changes (position, wheel opacity, hidden).
+        # "hidden" is also saved as soon as it changes, so a shutdown or crash keeps it right.
+        self._persist(position=[self.root.winfo_x(), self.root.winfo_y()],
+                      opacity=self.cfg["opacity"], show_overlay=self._visible)
         self.close()
 
     def close(self):
         """Stop the data stream and the update loop, then destroy the window."""
+        self._closed = True
         self.client.stop()
+        if self.tray is not None:
+            self.tray.stop()
+            self.tray = None
         try:
             self.root.after_cancel(self._drain_job)
         except (tk.TclError, ValueError):
@@ -504,5 +633,15 @@ class Overlay:
         self.root.mainloop()
 
 
+def main():
+    instance = single_instance.Instance()
+    if not instance.first:  # already running: it has been asked to show itself
+        return
+    try:
+        Overlay(instance).run()
+    finally:
+        instance.close()
+
+
 if __name__ == "__main__":
-    Overlay().run()
+    main()

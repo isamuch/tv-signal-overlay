@@ -74,6 +74,12 @@ class SanitizeTests(unittest.TestCase):
             self.assertEqual(cfg[k], d[k], k)
         self.assertTrue(cfg["columns"]["price"])
 
+    def test_tray_flags(self):
+        cfg = overlay.sanitize_config({"tray_icon": False, "show_overlay": False})
+        self.assertEqual((cfg["tray_icon"], cfg["show_overlay"]), (False, False))
+        cfg = overlay.sanitize_config({"tray_icon": "no", "show_overlay": 0})
+        self.assertEqual((cfg["tray_icon"], cfg["show_overlay"]), (True, True))
+
     def test_fast_must_be_below_slow(self):
         cfg = overlay.sanitize_config({"ema_fast": 30, "ema_slow": 20})
         self.assertEqual((cfg["ema_fast"], cfg["ema_slow"]), (12, 26))
@@ -131,6 +137,36 @@ class FakeClient:
         self.stopped = True
 
 
+class FakeTray:
+    instances = []
+
+    def __init__(self, on_toggle, on_settings, on_exit, is_visible, text):
+        self.on_toggle, self.on_settings, self.on_exit = on_toggle, on_settings, on_exit
+        self.is_visible, self.text = is_visible, text
+        self.started = self.stopped = False
+        self.updates = []
+        self.notes = []
+        self._shown = (None, None)
+        self.dead = False
+        FakeTray.instances.append(self)
+
+    def start(self):
+        self.started = True
+
+    def update(self, state, tip):
+        self.updates.append((state, tip))
+        self._shown = (state, tip)
+
+    def alive(self):
+        return not self.dead
+
+    def notify(self, message):
+        self.notes.append(message)
+
+    def stop(self):
+        self.stopped = True
+
+
 class OverlayGuiTests(unittest.TestCase):
     """Builds the real Tk window with a fake data client."""
 
@@ -140,12 +176,14 @@ class OverlayGuiTests(unittest.TestCase):
         self.path = os.path.join(self.dir, "config.json")
         self.addCleanup(shutil.rmtree, self.dir)
         FakeClient.instances.clear()
+        FakeTray.instances.clear()
         self.menu_calls = []
         patches = [
             mock.patch.object(overlay, "CONFIG_PATH", self.path),
             mock.patch.object(overlay, "TradingViewQuotes", FakeClient),
             mock.patch.object(overlay.Overlay, "_menu", lambda s, e: self.menu_calls.append(e)),
             mock.patch.object(overlay.winsound, "MessageBeep"),
+            mock.patch.object(overlay.tray, "TrayIcon", FakeTray),  # never a real tray icon
         ]
         for p in patches:
             p.start()

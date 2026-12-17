@@ -1,0 +1,265 @@
+import gc
+import unittest
+from unittest import mock
+
+import i18n
+import overlay
+import tray
+from tests import test_overlay as base  # module import: base tests aren't collected twice
+from tests.test_overlay import FakeClient, FakeTray
+
+
+@unittest.skipUnless(tray.available(), "pystray / Pillow not installed")
+class TrayHelperTests(unittest.TestCase):
+    def test_summarize(self):
+        self.assertEqual(tray.summarize(["BUY", "BUY", "SELL"]), "buy")
+        self.assertEqual(tray.summarize(["SELL", "SELL", "BUY"]), "sell")
+        self.assertEqual(tray.summarize(["BUY", "SELL"]), "neutral")
+        self.assertEqual(tray.summarize([]), "neutral")
+        self.assertEqual(tray.summarize(["BUY"], live=False), "neutral")
+
+    def test_tooltip_cut_to_windows_limit(self):
+        self.assertEqual(tray.tooltip(["a", "b"]), "a\nb")
+        long = tray.tooltip([f"SYMBOL{i} 12,345.67 ▲" for i in range(20)])
+        self.assertLessEqual(len(long), tray.TIP_MAX)
+        self.assertTrue(long.endswith("…"))
+
+    def test_make_image(self):
+        for state in ("buy", "sell", "neutral"):
+            img = tray.make_image(state)
+            self.assertEqual(img.size, (64, 64))
+            self.assertEqual(img.getpixel((4, 32))[:3], tray.COLORS[state])  # background colour
+            self.assertEqual(img.getpixel((32, 32))[:3], (255, 255, 255))     # white arrow / bar
+
+    def test_update_skips_unchanged(self):
+        class Icon:
+            sets = 0
+            def __setattr__(self, k, v):
+                type(self).sets += 1
+                object.__setattr__(self, k, v)
+        ti = tray.TrayIcon(None, None, None, lambda: True, str)
+        ti._icon = Icon()
+        ti._ready = True
+        ti.update("buy", "x")
+        first = Icon.sets
+        ti.update("buy", "x")
+        self.assertEqual(Icon.sets, first)  # nothing re-sent to Windows
+        ti.update("sell", "x")
+        self.assertEqual(Icon.sets, first + 1)
+
+
+    def test_update_before_icon_shown_is_applied_when_it_appears(self):
+        class Icon:
+            visible = False
+            icon = title = None
+            def stop(self):
+                pass
+        ti = tray.TrayIcon(None, None, None, lambda: True, str)
+        ti._icon = icon = Icon()
+        ti.update("sell", "early")       # Tk thread, before pystray's setup ran
+        self.assertIsNone(icon.title)    # not sent yet
+        ti._setup(icon)                  # pystray setup thread
+        self.assertTrue(icon.visible)
+        self.assertEqual(icon.title, "early")
+        self.assertIsNotNone(icon.icon)
+
+
+@unittest.skipUnless(tray.available(), "pystray / Pillow not installed")
+class RealTrayLifecycleTests(unittest.TestCase):
+    """Starts the real pystray icon briefly (it may flash in the notification area)."""
+
+    def setUp(self):
+        # Tk windows left over from earlier GUI tests must be freed on the main thread: if the
+        # garbage collector happened to run on the tray thread, Tcl would abort the process.
+        gc.collect()
+
+    def make(self):
+        return tray.TrayIcon(lambda: None, lambda: None, lambda: None, lambda: True, str)
+
+    def test_stop_right_after_start_ends_thread(self):
+        ti = self.make()
+        ti.start()
+        ti.stop()  # usually before the message loop is ready
+        self.assertFalse(ti._thread.is_alive())
+
+    def test_stop_after_running_ends_thread(self):
+        ti = self.make()
+        ti.start()
+        ti._thread.join(0.5)
+        ti.update("buy", "A 1.00 ▲")
+        ti.stop()
+        self.assertFalse(ti._thread.is_alive())
+        ti.update("sell", "x")  # after stop: ignored, no error
+        ti.stop()               # twice: harmless
+
+
+class OverlayTrayTests(base.OverlayGuiTests):
+    """Overlay + tray wiring, using the fake tray from test_overlay."""
+
+    @property
+    def tray(self):
+        return FakeTray.instances[-1]
+
+    def setUp(self):
+        if not tray.available():
+            self.skipTest("pystray / Pillow not installed")
+        p = mock.patch.object(overlay, "TRAY_TIP_INTERVAL", 0)  # no throttling unless a test asks
+        p.start()
+        self.addCleanup(p.stop)
+        super().setUp()
+
+    def test_tooltip_throttled_but_signal_change_immediate(self):
+        with mock.patch.object(overlay, "TRAY_TIP_INTERVAL", 60):
+            FakeClient.instances[-1].on_status("live")
+            self.o._tray_sent = overlay.time.monotonic()
+            n = len(self.tray.updates)
+            for i in range(20):  # a burst of ticks
+                self.quote("A:X", {"lp": 100.0 + i})
+            self.assertEqual(len(self.tray.updates), n)  # tooltip held back
+            closes = [100.0 - i for i in range(40)] + [60.0 + i * 3 for i in range(10)]
+            self.bars("A:X", closes)  # signal flips the icon to BUY: sent at once
+            self.assertEqual(len(self.tray.updates), n + 1)
+            self.assertEqual(self.tray.updates[-1][0], "buy")
+            self.assertIn("119.00", self.tray.updates[-1][1])  # with the latest price
+
+    def test_dead_tray_thread_brings_overlay_back(self):
+        self.o.hide()
+        self.tray.dead = True
+        self.pump()
+        self.assertIsNone(self.o.tray)
+        self.assertTrue(self.o._visible)
+
+    def test_tray_started_and_updated(self):
+        self.assertTrue(self.tray.started)
+        FakeClient.instances[-1].on_status("live")
+        self.quote("A:X", {"lp": 101.5, "short_name": "X"})
+        closes = [100.0 - i for i in range(40)] + [60.0 + i * 3 for i in range(10)]  # ends BUY
+        self.bars("A:X", closes)
+        state, tip = self.tray.updates[-1]
+        self.assertEqual(state, "buy")
+        self.assertIn("X 101.50 ▲", tip)
+        self.assertIn("Y —", tip)
+
+    def test_commands_queued_after_exit_are_dropped(self):
+        class Inst:
+            def show_requested(self):
+                return True
+        self.o.instance = Inst()
+        for cmd in ("exit", "settings", "toggle", "exit"):  # e.g. a double click on the menu
+            self.o.q.put((None, cmd, None, None))
+        self.o.root.after_cancel(self.o._drain_job)
+        self.o._drain()  # must not touch the destroyed window
+        self.assertTrue(self.o._closed)
+
+    def test_hide_to_tray_hint_shown_once(self):
+        self.o.hide(hint=True)
+        self.o.show()
+        self.o.hide(hint=True)
+        self.o.hide()  # from the tray icon itself: no hint needed
+        self.assertEqual(self.tray.notes, ["Still running here. Click the icon to show the overlay again."])
+
+    def test_show_requested_by_second_launch(self):
+        class Inst:
+            asked = False
+            def show_requested(self):
+                asked, Inst.asked = Inst.asked, False
+                return asked
+        self.o.instance = Inst()
+        self.o.hide()
+        self.pump()
+        self.assertFalse(self.o._visible)
+        Inst.asked = True
+        self.pump()
+        self.assertTrue(self.o._visible)
+
+    def test_connecting_shown_at_start(self):
+        self.pump()
+        self.assertEqual(self.tray.updates[-1][1].splitlines()[0], "Connecting…")
+
+    def test_offline_shown_in_tooltip_and_grey(self):
+        FakeClient.instances[-1].on_status("disconnected")
+        self.pump()
+        state, tip = self.tray.updates[-1]
+        self.assertEqual(state, "neutral")
+        self.assertTrue(tip.startswith("Offline"))
+
+    def test_toggle_from_tray_thread_hides_and_shows(self):
+        self.tray.on_toggle()  # called on the tray thread in real life
+        self.assertTrue(self.o.root.winfo_viewable())  # nothing happens until the Tk loop runs
+        self.pump()
+        self.assertFalse(self.o._visible)
+        self.assertFalse(self.tray.is_visible())
+        self.assertEqual(self.o.root.state(), "withdrawn")
+        self.tray.on_toggle()
+        self.pump()
+        self.assertTrue(self.o._visible)
+        self.assertNotEqual(self.o.root.state(), "withdrawn")
+
+    def test_settings_and_exit_from_tray(self):
+        self.tray.on_settings()
+        self.pump()
+        self.assertTrue(self.o.settings_win.winfo_exists())
+        self.o.root.geometry("+150+160")
+        self.o.root.update()
+        self.tray.on_exit()
+        self.tray.on_toggle()  # a second command queued behind Exit must be harmless
+        self.o.root.after_cancel(self.o._drain_job)
+        self.o._drain()  # Exit runs inside; must not raise or reschedule on the destroyed window
+        self.assertTrue(self.tray.stopped)
+        self.assertTrue(self.o._closed)
+        self.assertEqual(self.read_cfg()["position"], [150, 160])
+
+    def test_hidden_state_remembered(self):
+        self.o.hide()
+        self.o.quit()
+        self.assertFalse(self.read_cfg()["show_overlay"])
+        self.o = overlay.Overlay()  # next start: hidden, tray still there
+        self.o.root.update()
+        self.assertFalse(self.o._visible)
+        self.assertEqual(self.o.root.state(), "withdrawn")
+
+    def test_hidden_flag_saved_at_once_not_only_on_quit(self):
+        self.o.hide()
+        self.assertFalse(self.read_cfg()["show_overlay"])  # survives a shutdown / crash
+        self.o.show()
+        self.assertTrue(self.read_cfg()["show_overlay"])
+        cfg = overlay.load_config()
+        cfg["show_overlay"] = False  # stale copy held by the settings window
+        self.o._on_settings_saved(cfg)
+        self.assertTrue(self.read_cfg()["show_overlay"])
+
+    def test_turning_tray_off_shows_overlay(self):
+        self.o.hide()
+        old = self.tray
+        cfg = overlay.load_config()
+        cfg["tray_icon"] = False
+        self.o._on_settings_saved(cfg)
+        self.assertTrue(old.stopped)
+        self.assertIsNone(self.o.tray)
+        self.assertTrue(self.o._visible)
+        self.o.hide()  # no tray: refusing to hide keeps the overlay reachable
+        self.assertTrue(self.o._visible)
+
+    def test_no_tray_ignores_hidden_flag(self):
+        self.o.close()
+        self.write_cfg({"symbols": ["A:X"], "tray_icon": False, "show_overlay": False})
+        self.o = overlay.Overlay()
+        self.o.root.update()
+        self.assertIsNone(self.o.tray)
+        self.assertTrue(self.o._visible)
+
+    def test_tray_menu_follows_language(self):
+        cfg = overlay.load_config()
+        cfg["language"] = "th"
+        self.o._on_settings_saved(cfg)
+        self.assertEqual(self.tray.text("tray.exit"), "ปิดโปรแกรม")  # labels are read when the menu opens
+        i18n.set_language("en")
+
+
+# Keep only the tray tests in OverlayTrayTests (the base-class tests already run in test_overlay).
+for _name in [n for n in dir(base.OverlayGuiTests) if n.startswith("test_")]:
+    if _name not in OverlayTrayTests.__dict__:
+        setattr(OverlayTrayTests, _name, None)
+
+if __name__ == "__main__":
+    unittest.main()

@@ -41,7 +41,18 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller==6.22.3
 
       - name: Build TVSignalOverlay.exe
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name TVSignalOverlay overlay.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --hidden-import pystray._win32 --name TVSignalOverlay overlay.py
+
+      - name: Check the tray icon is bundled
+        shell: pwsh
+        run: |
+          # Without pystray's Windows backend the app still starts, just with no tray icon,
+          # so the smoke test below can't catch it: check the archive contents instead.
+          $list = pyi-archive_viewer -l -r -b dist\TVSignalOverlay.exe | ForEach-Object { $_.Trim() }
+          foreach ($m in "pystray._win32", "PIL.Image", "tray", "single_instance") {
+            if ($list -notcontains $m) { throw "Missing from the .exe: $m" }
+          }
+          "Bundled: pystray._win32, PIL.Image, tray, single_instance"
 
       - name: Smoke test the .exe
         shell: pwsh

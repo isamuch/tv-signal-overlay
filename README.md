@@ -12,6 +12,7 @@ A small always-on-top overlay for Windows that streams live prices from TradingV
 - EMA crossover signal: **▲ BUY** while EMA12 is above EMA26, **▼ SELL** while it is below. Calculated from close prices on the daily (1D) timeframe by default.
 - Hover over BUY/SELL to see the date the signal started and that bar's close.
 - A fresh signal (the first 3 bars after a cross) gets a solid background, and a sound plays when a cross happens while the app is running.
+- **Tray icon** next to the clock: green ▲ when most signals are BUY, red ▼ when most are SELL, grey when mixed or offline. Hover it to see every price, click it to show/hide the overlay.
 - **Start with Windows** (optional): open the overlay automatically when you sign in.
 - Settings window: search and pick symbols from any TradingView market (stocks, crypto, forex, commodities, indices…), change the timeframe and EMA periods, and show/hide columns.
 - Default symbols: Bitcoin (`BINANCE:BTCUSDT`), Gold (`OANDA:XAUUSD`), WTI crude oil (`TVC:USOIL`), `FX_IDC:USDTHB`.
@@ -46,8 +47,11 @@ Or double-click `run.bat` to start it without a console window.
 | Left-drag | Move the window (position is remembered on exit) |
 | Double-click | Open settings |
 | Mouse wheel | Change opacity |
-| Right-click | Menu: Settings / Reload config / Open config.json / Exit |
+| Right-click | Menu: Settings / Reload config / Open config.json / Hide to tray / Exit |
 | Hover BUY/SELL | Show signal start date @ close price |
+| Hover the tray icon | All prices with ▲/▼ signal arrows |
+| Click the tray icon | Show / hide the overlay |
+| Right-click the tray icon | Menu: Show overlay / Settings / Exit |
 
 Status dot (top right): 🟢 connected · 🟡 connecting · 🔴 disconnected (reconnects automatically)
 
@@ -60,6 +64,12 @@ Double-click the overlay to open the settings window. The UI is available in Eng
 ### Start with Windows
 
 Tick **Start with Windows** at the bottom of the settings window and click **Save**. The overlay is added to your user's startup apps (no admin rights needed), so it also appears in **Task Manager → Startup apps**, where you can turn it off as well. If you move the .exe, open it once from the new location and the startup entry follows it.
+
+### Tray icon
+
+The icon sits in the notification area next to the clock. On Windows 11, new icons start out hidden under the **^** arrow; to keep it always visible, drag it onto the taskbar, or turn it on in **Settings → Personalization → Taskbar → Other system tray icons**.
+
+Choose **Hide to tray** from the overlay's right-click menu (or click the tray icon) to run with only the icon; the app remembers this for the next start. Only one copy runs at a time: launching the app again while it is hidden brings the overlay back instead of opening a second copy. Untick **Show tray icon** in the settings window to turn the icon off — the overlay is then always shown.
 
 ## Configuration (`config.json`)
 
@@ -74,6 +84,8 @@ Edit it from the settings window, or edit the file directly and choose **Reload 
   "signal_on_close": false,
   "fresh_bars": 3,
   "alert_sound": true,
+  "tray_icon": true,
+  "show_overlay": true,
   "columns": { "price": true, "change": true, "signal": true },
   "opacity": 0.85,
   "font_size": 11,
@@ -89,14 +101,16 @@ Edit it from the settings window, or edit the file directly and choose **Reload 
 | `signal_on_close` | `true` = use closed bars only. The signal won't flip during the day, but lags by one bar |
 | `fresh_bars` | How many bars after a cross the signal keeps its solid background |
 | `alert_sound` | Play a sound when a cross happens |
+| `tray_icon` | Show the icon next to the clock |
+| `show_overlay` | `false` = start hidden, with only the tray icon (ignored when `tray_icon` is `false`) |
 | `columns` | Show/hide the price, % change and signal columns |
 | `language` | UI language: `en` (English, default) or `th` (Thai) |
 
 ## Build the .exe yourself
 
 ```powershell
-pip install pyinstaller
-pyinstaller --onefile --windowed --name TVSignalOverlay overlay.py
+pip install -r requirements.txt pyinstaller
+pyinstaller --onefile --windowed --hidden-import pystray._win32 --name TVSignalOverlay overlay.py
 ```
 
 The output is `dist\TVSignalOverlay.exe`.
@@ -130,6 +144,8 @@ The workflow runs the full test suite, builds `TVSignalOverlay.exe` with PyInsta
 | `signals.py` | EMA and crossover detection (same formula as TradingView's `ta.ema`) |
 | `i18n.py` | UI text in English and Thai |
 | `startup.py` | "Start with Windows" (per-user Run registry key) |
+| `tray.py` | Tray icon next to the clock |
+| `single_instance.py` | One running copy; a second launch shows the first |
 
 ## Notes
 

@@ -9,6 +9,7 @@ import urllib.request
 from tkinter import messagebox, ttk
 
 import startup
+import tray
 from i18n import LANGUAGES, t
 
 SEARCH_URL = "https://symbol-search.tradingview.com/symbol_search/v3/"
@@ -58,8 +59,8 @@ class SettingsWindow(tk.Toplevel):
         super().__init__(master)
         self.title(t("settings.title"))
         self.attributes("-topmost", True)
-        self.geometry("920x640")
-        self.minsize(700, 420)
+        self.geometry("920x680")
+        self.minsize(840, 520)  # the "General" row needs ~800 px in Thai
         self.cfg = dict(cfg)
         self.on_save = on_save
         self._search_job = None
@@ -76,8 +77,7 @@ class SettingsWindow(tk.Toplevel):
     # ---- layout ---------------------------------------------------------
     def _build(self):
         pad = {"padx": 8, "pady": 6}
-        body = ttk.Frame(self)
-        body.pack(fill="both", expand=True, **pad)
+        body = ttk.Frame(self)  # packed last (see end of _build) so it is the part that shrinks
         body.columnconfigure(0, weight=3)
         body.columnconfigure(2, weight=2)
         body.rowconfigure(0, weight=1)
@@ -164,7 +164,7 @@ class SettingsWindow(tk.Toplevel):
 
         # -- signal options
         sigf = ttk.LabelFrame(self, text=t("settings.signal"))
-        sigf.pack(fill="x", padx=8, pady=(0, 6))
+        sections = [(sigf, (0, 6))]
         ttk.Label(sigf, text=t("settings.timeframe")).pack(side="left", padx=(6, 4), pady=6)
         cur_tf = str(self.cfg.get("timeframe", "D"))
         self.tf_var = tk.StringVar(value=next((k for k, v in TIMEFRAMES.items() if v == cur_tf), cur_tf))
@@ -183,7 +183,7 @@ class SettingsWindow(tk.Toplevel):
 
         # -- column visibility
         colf = ttk.LabelFrame(self, text=t("settings.columns"))
-        colf.pack(fill="x", padx=8, pady=(0, 6))
+        sections.append((colf, (0, 6)))
         shown = self.cfg.get("columns", {})
         self.col_vars = {}
         for key in COLUMNS:
@@ -191,9 +191,11 @@ class SettingsWindow(tk.Toplevel):
             self.col_vars[key] = var
             ttk.Checkbutton(colf, text=t(f"settings.col.{key}"), variable=var).pack(side="left", padx=6, pady=6)
 
-        # -- bottom: appearance + save
-        bottom = ttk.Frame(self)
-        bottom.pack(fill="x", padx=8, pady=(0, 8))
+        # -- general: appearance + Windows integration
+        gen = ttk.LabelFrame(self, text=t("settings.general"))
+        sections.append((gen, (0, 6)))
+        bottom = ttk.Frame(gen)
+        bottom.pack(fill="x", padx=6, pady=6)
         ttk.Label(bottom, text=t("settings.font_size")).pack(side="left")
         self.font_var = tk.IntVar(value=self.cfg.get("font_size", 11))
         ttk.Spinbox(bottom, from_=7, to=32, textvariable=self.font_var, width=4).pack(side="left", padx=(4, 16))
@@ -205,10 +207,21 @@ class SettingsWindow(tk.Toplevel):
         ttk.Combobox(bottom, textvariable=self.lang_var, values=list(LANGUAGES.values()),
                      state="readonly", width=8).pack(side="left", padx=(4, 16))
         self.startup_var = tk.BooleanVar(value=startup.is_enabled())
-        ttk.Checkbutton(bottom, text=t("settings.startup"), variable=self.startup_var).pack(side="left")
+        ttk.Checkbutton(bottom, text=t("settings.startup"), variable=self.startup_var).pack(side="left", padx=(0, 16))
+        self.tray_var = tk.BooleanVar(value=self.cfg.get("tray_icon", True))
+        ttk.Checkbutton(bottom, text=t("settings.tray"), variable=self.tray_var,
+                        state=("normal" if tray.available() else "disabled")).pack(side="left")
 
-        ttk.Button(bottom, text=t("settings.cancel"), command=self.destroy).pack(side="right")
-        ttk.Button(bottom, text=t("settings.save"), command=self._save).pack(side="right", padx=6)
+        buttons = ttk.Frame(self)
+        sections.append((buttons, (0, 8)))
+        ttk.Button(buttons, text=t("settings.cancel"), command=self.destroy).pack(side="right")
+        ttk.Button(buttons, text=t("settings.save"), command=self._save).pack(side="right", padx=6)
+
+        # Pack the fixed rows from the bottom up first, then the symbol lists: when the window is
+        # made smaller, the lists shrink instead of Save/Cancel being cut off.
+        for frame, pady in reversed(sections):
+            frame.pack(side="bottom", fill="x", padx=8, pady=pady)
+        body.pack(side="top", fill="both", expand=True, **pad)
 
     # ---- search ---------------------------------------------------------
     def _schedule_search(self):
@@ -342,6 +355,7 @@ class SettingsWindow(tk.Toplevel):
             "font_size": max(7, min(font_size, 32)),
             "opacity": round(float(self.alpha_var.get()), 2),
             "language": next((k for k, v in LANGUAGES.items() if v == self.lang_var.get()), "en"),
+            "tray_icon": bool(self.tray_var.get()),
         })
         want = bool(self.startup_var.get())
         if want != startup.is_enabled():

@@ -92,6 +92,15 @@ class WindowTests(unittest.TestCase):
         for i in idx:
             self.w.listbox.selection_set(i)
 
+    def test_save_button_visible_at_minimum_size(self):
+        w, h = self.w.minsize()
+        self.w.geometry(f"{w}x{h}")
+        self.w.update()
+        save = [c for c in self.w.winfo_children()[-1].winfo_children()
+                if c.cget("text") == i18n.t("settings.save")][0]
+        self.assertTrue(save.winfo_ismapped())  # used to be cut off below the symbol lists
+        self.assertLessEqual(save.winfo_rooty() + save.winfo_height(), self.w.winfo_rooty() + h)
+
     def test_move_up_and_down(self):
         self.select(2)
         self.w._move(-1)
@@ -133,6 +142,12 @@ class WindowTests(unittest.TestCase):
         self.assertEqual((cfg["timeframe"], cfg["language"]), ("60", "th"))
         self.assertFalse(cfg["columns"]["change"])
         self.assertEqual(cfg["symbols"], ["A:X", "B:Y", "C:Z"])
+        self.assertTrue(cfg["tray_icon"])
+
+    def test_tray_option_saved(self):
+        self.w.tray_var.set(False)
+        self.w._save()
+        self.assertFalse(self.saved[0]["tray_icon"])
 
     def test_search_results_delivered_on_ui_thread(self):
         threads = []
