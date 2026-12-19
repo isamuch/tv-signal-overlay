@@ -108,6 +108,23 @@ class MessageTests(unittest.TestCase):
                                                    "short_name": "X", "description": 5}}]})
         self.assertEqual(self.quotes, [("A:X", {"short_name": "X"})])
 
+    def test_infinite_values_are_dropped(self):
+        # raw text as a server could send it: Python's json turns these tokens into inf/nan
+        self.feed('{"m": "qsd", "p": ["qs", {"n": "A:X", "s": "ok", '
+                  '"v": {"lp": Infinity, "chp": -Infinity, "ch": NaN, "short_name": "X"}}]}')
+        self.assertEqual(self.quotes, [("A:X", {"short_name": "X"})])
+        cs = self.cs["A:X"]
+        self.feed({"m": "timescale_update", "p": [cs, {"sds_1": {"s": [
+            {"i": 0, "v": [100, 1, 1, 1, float("inf"), 0]}, {"i": 1, "v": [200, 1, 1, 1, 10.0, 0]}]}}]})
+        self.assertEqual(self.bars[-1][1], [(200, 10.0)])  # the Infinity close is skipped
+
+    def test_huge_integers_are_dropped(self):
+        self.feed('{"m": "qsd", "p": ["qs", {"n": "A:X", "s": "ok", '
+                  '"v": {"lp": ' + "9" * 400 + ', "chp": 1, "short_name": "X"}}]}')
+        self.assertEqual(self.quotes, [("A:X", {"chp": 1, "short_name": "X"})])
+        self.assertTrue(tv_client.is_number(10 ** 300))      # still fits a float
+        self.assertFalse(tv_client.is_number(10 ** 400))
+
     def test_malformed_messages_do_not_raise(self):
         bad = ["{", "[]", "null", {"m": "qsd"}, {"m": "qsd", "p": []}, {"m": "qsd", "p": ["qs"]},
                {"m": "qsd", "p": ["qs", "x"]}, {"m": "qsd", "p": ["qs", {"s": "ok"}]},

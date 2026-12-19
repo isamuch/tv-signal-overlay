@@ -12,6 +12,7 @@ messages are ignored instead of raising inside the websocket thread.
 """
 import logging
 import json
+import math
 import random
 import re
 import string
@@ -29,11 +30,20 @@ MAX_SYMBOLS = 50  # each symbol opens one chart session; keep it bounded
 log = logging.getLogger(__name__)
 
 
+def is_number(v):
+    """True for a real, finite int/float. Python's json accepts the non-standard NaN and
+    Infinity tokens and integers of any size (too big for a float), so check all of that."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # int beyond float range
+        return False
+
+
 def _num(v):
-    """Return v if it is a real number (not bool/NaN), else None."""
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
-        return None
-    return v
+    """Return v if it is a real, finite number, else None."""
+    return v if is_number(v) else None
 
 
 def _rand_id(prefix):

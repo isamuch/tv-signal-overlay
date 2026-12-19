@@ -71,7 +71,7 @@ The icon sits in the notification area next to the clock. On Windows 11, new ico
 
 Choose **Hide to tray** from the overlay's right-click menu (or click the tray icon) to run with only the icon; the app remembers this for the next start. Only one copy runs at a time: launching the app again while it is hidden brings the overlay back instead of opening a second copy. Untick **Show tray icon** in the settings window to turn the icon off — the overlay is then always shown.
 
-**Number on icon** (settings → Tray icon) shows a short number for one symbol instead of the arrow: its daily **% change** rounded to a whole number (`+2`, `-1`) or its **price** shortened to fit (`34`, `3.7K`, `46K`). The colour then follows that symbol's own BUY/SELL signal. At 100% display scaling the icon is 16×16 px, so two or three characters is all that stays readable; hover for the full prices.
+**Number on icon** (settings → Tray icon) shows a short number for one symbol instead of the arrow: its daily **% change** rounded to a whole number (`+2`, `-1`) or its **price** shortened to fit and cut off, never rounded up (46,900 → `46K`, 3,687 → `3.6K`, 34.9 → `34`). The colour then follows that symbol's own BUY/SELL signal. At 100% display scaling the icon is 16×16 px, so two or three characters is all that stays readable; hover for the full prices.
 
 ## Configuration (`config.json`)
 
@@ -108,7 +108,7 @@ Edit it from the settings window, or edit the file directly and choose **Reload 
 | `tray_icon` | Show the icon next to the clock |
 | `show_overlay` | `false` = start hidden, with only the tray icon (ignored when `tray_icon` is `false`) |
 | `tray_symbol` | Symbol whose number the tray icon shows, e.g. `BINANCE:BTCUSDT`; `""` = signal arrow |
-| `tray_value` | Number on the tray icon: `change` (daily %, rounded) or `price` (shortened) |
+| `tray_value` | Number on the tray icon: `change` (daily %, rounded) or `price` (shortened, cut off — never rounded up) |
 | `columns` | Show/hide the price, % change and signal columns |
 | `language` | UI language: `en` (English, default) or `th` (Thai) |
 

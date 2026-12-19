@@ -30,15 +30,30 @@ class TrayHelperTests(unittest.TestCase):
             self.assertEqual(tray.short_change(v), exp, v)
 
     def test_short_price_at_most_4_chars(self):
-        cases = {0.5: ".50", 0.1234: ".12", 0.0123: ".01", 0.00002: "<.01", 0.996: "1.0", 8.14: "8.1", 9.96: "10", 33.905: "34", 999.4: "999", 999.6: "1.0K",
-                 3687.36: "3.7K", 9951: "10K", 46110.12: "46K", 999_499: "999K", 999_600: "1.0M",
-                 1_234_567: "1.2M", 2.5e9: "2.5B"}
+        cases = {0.5: ".50", 0.1234: ".12", 0.129: ".12", 0.29: ".29", 0.0123: ".01",
+                 0.00002: "<.01", 0.0099: "<.01", 0.999: ".99", 1.0: "1.0", 8.14: "8.1",
+                 9.99: "9.9", 33.905: "33", 34.9: "34", 999.99: "999", 3687.36: "3.6K",
+                 46110.12: "46K", 999_999: "999K", 1_299_999: "1.2M", 2.59e9: "2.5B"}
         for v, exp in cases.items():
             self.assertEqual(tray.short_price(v), exp, v)
             self.assertLessEqual(len(tray.short_price(v)), 4)
-        self.assertEqual(tray.short_price(-37.63), "-38")   # e.g. WTI in April 2020
+        self.assertEqual(tray.short_price(-37.63), "-37")   # e.g. WTI in April 2020
         self.assertEqual(tray.short_price(-0.5), "-.50")
         self.assertEqual(tray.short_price(0), "0")
+
+    def test_short_values_survive_non_finite(self):
+        for v in (float("inf"), float("-inf"), float("nan"), 10 ** 400):
+            self.assertEqual(tray.short_price(v), "?")
+            self.assertEqual(tray.short_change(v), "?")
+
+    def test_short_price_never_rounds_up(self):
+        self.assertEqual(tray.short_price(46_900), "46K")      # not 47K
+        self.assertEqual(tray.short_price(46_999.99), "46K")
+        self.assertEqual(tray.short_price(3_699.9), "3.6K")    # not 3.7K
+        for v in (0.07, 0.29, 0.57, 1.15, 2.675, 8.7, 46.9, 99.99, 3_699.9, 46_900, 1_999_999):
+            shown = tray.short_price(v)
+            num = float(shown.rstrip("KMB") or 0) * {"K": 1e3, "M": 1e6, "B": 1e9}.get(shown[-1], 1)
+            self.assertLessEqual(num, v, (v, shown))  # never more than the real price
 
     def test_number_frames_for_every_tray_size(self):
         frames = tray.number_frames("sell", "46K")

@@ -28,7 +28,7 @@ import single_instance
 import startup
 import tray
 from signals import ema_cross_signal
-from tv_client import TradingViewQuotes
+from tv_client import TradingViewQuotes, is_number
 
 # Keep config.json next to the .exe when packaged (PyInstaller), else next to this file.
 HERE = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
@@ -558,7 +558,7 @@ class Overlay:
         data = self.last.get(sym, {})
         key = "chp" if self.cfg["tray_value"] == "change" else "lp"
         v = data.get(key)
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        if not is_number(v):
             return None
         return tray.short_change(v) if key == "chp" else tray.short_price(v)
 

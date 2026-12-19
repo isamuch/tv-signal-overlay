@@ -15,9 +15,11 @@ thread never touches it.
 """
 import ctypes
 import functools
+import math
 import os
 import tempfile
 import threading
+from decimal import ROUND_DOWN, Decimal
 
 try:
     import pystray
@@ -130,30 +132,51 @@ def tooltip(lines):
     return text[:TIP_MAX - 1].rstrip() + "…"
 
 
+def _finite(v):
+    try:
+        return math.isfinite(v)
+    except OverflowError:  # int beyond float range
+        return False
+
+
 def short_change(chp):
     """Daily % change in at most 3 characters: '+2', '-12', '0'."""
+    if not _finite(chp):
+        return "?"
     r = round(chp)
     if r == 0:
         return "0"
     return f"{max(-99, min(99, r)):+d}"
 
 
+def _cut(x, places):
+    """Truncate (never round up) to `places` decimals. Decimal avoids float slips such as
+    0.29 * 100 = 28.999..."""
+    return Decimal(repr(x)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_DOWN)
+
+
 def short_price(v):
-    """Price in at most 4 characters (plus a minus sign if negative): '8.1', '81', '999',
-    '3.7K', '46K', '1.2M', '2.5B', '.12', '<.01', '-37'."""
+    """Price in at most 4 characters (plus a minus sign if negative), cut off rather than
+    rounded so it never shows more than the real price: 46,900 -> '46K', 3,687 -> '3.6K',
+    34.9 -> '34', 9.99 -> '9.9', 0.129 -> '.12', also '1.2M', '2.5B', '<.01', '-37'."""
+    if not _finite(v):
+        return "?"
     sign, v = ("-" if v < 0 else ""), abs(v)
-    # switch unit where rounding would reach 1000, so "1000" / "1000K" never appear
-    for limit, div, suffix in ((999_500_000, 1e9, "B"), (999_500, 1e6, "M"), (999.5, 1e3, "K")):
-        if v >= limit:
-            n = v / div
-            return sign + (f"{n:.1f}{suffix}" if n < 9.95 else f"{min(round(n), 999)}{suffix}")
+    for unit, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if v >= unit:
+            n = Decimal(repr(v)) / Decimal(repr(unit))
+            if n < 10:
+                return f"{sign}{n.quantize(Decimal('0.1'), rounding=ROUND_DOWN)}{suffix}"
+            return f"{sign}{min(int(n), 999)}{suffix}"
     if v == 0:
         return "0"
-    if v < 0.0095:  # e.g. meme coins: too small for 4 characters
+    if v < 0.01:  # e.g. meme coins: too small for 4 characters
         return sign + "<.01"
-    if v < 0.995:
-        return sign + f"{v:.2f}"[1:]  # ".12"
-    return sign + (f"{v:.1f}" if v < 9.95 else str(round(v)))
+    if v < 1:
+        return sign + str(_cut(v, 2))[1:]  # ".12"
+    if v < 10:
+        return sign + str(_cut(v, 1))      # "9.9"
+    return sign + str(int(v))              # "34", "999"
 
 
 @functools.lru_cache(maxsize=64)
